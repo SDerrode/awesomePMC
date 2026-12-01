@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.7.0] - 2026-12-01
+
+The license changes to AGPL-3.0-or-later. No library code change, no
+result change. (One test's bit-identical references were regenerated
+for macOS 27.2, whose Accelerate rounds differently; the values moved by
+at most 1.1·10⁻⁶ relative.)
+
 ### Changed — the license: AGPL-3.0-or-later instead of MIT
 
 - awesomePMC is now released under the GNU Affero General Public License,
