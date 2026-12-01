@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/awesomepmc.svg?logo=pypi&logoColor=white&label=PyPI)](https://pypi.org/project/awesomepmc/)
 [![Python versions](https://img.shields.io/pypi/pyversions/awesomepmc.svg?logo=python&logoColor=white)](https://pypi.org/project/awesomepmc/)
 [![CI status](https://github.com/SDerrode/awesomePMC/actions/workflows/ci.yml/badge.svg)](https://github.com/SDerrode/awesomePMC/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/SDerrode/awesomePMC/blob/main/LICENSE)
+[![License: AGPL v3+](https://img.shields.io/badge/license-AGPL%20v3%2B-blue.svg)](https://github.com/SDerrode/awesomePMC/blob/main/LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Docs](https://img.shields.io/badge/docs-API%20reference-blue.svg)](https://sderrode.github.io/awesomePMC/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23082922.svg)](https://doi.org/10.5281/zenodo.23082922)
@@ -1201,4 +1201,24 @@ listed in
 
 ## License
 
-MIT — see [`LICENSE`](https://github.com/SDerrode/awesomePMC/blob/main/LICENSE).
+Copyright © 2026 Stéphane Derrode.
+
+awesomePMC is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version ([AGPL-3.0-or-later](https://github.com/SDerrode/awesomePMC/blob/main/LICENSE)),
+like its sibling libraries pmmforecast, awesomePKF and awesomeTMC. It is
+distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the license for more details.
+
+In practice: using awesomePMC, for research or inside your organisation,
+puts no obligation on you. If you distribute a modified version, or a program
+built on it, you must do so under the same license with its source code; if
+you run a modified version as a network service, you must offer its source
+code to its users.
+
+Versions up to 1.6.1 were released under the MIT license and remain
+available under it. `pmcprg/pmc/_gilbert.py` (the generalised Hilbert curve,
+vendored from [gilbert](https://github.com/jakubcerveny/gilbert)) keeps its
+BSD-2-Clause license.

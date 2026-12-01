@@ -9,7 +9,7 @@ name = "awesomepmc"
 dynamic = ["version"]
 description = "Pairwise and hidden Markov chains with copula-based non-Gaussian dependence: simulation, supervised and unsupervised classification (ICE, SEM, GICE), automatic copula selection, missing-data imputation and forecasting, PyQt6 GUI."
 readme = "README.md"
-license = "MIT"                 # SPDX expression (PEP 639)
+license = "AGPL-3.0-or-later"   # SPDX expression (PEP 639); MIT up to 1.6.1
 license-files = ["LICENSE"]
 requires-python = ">=3.11"   # tomllib (used by pmcprg.pmc.model) is stdlib since 3.11
 authors = [

@@ -30,7 +30,7 @@ authors:
     orcid: "https://orcid.org/0000-0002-2865-2057"
 version: 1.6.1
 date-released: "2026-10-01"
-license: MIT
+license: AGPL-3.0-or-later
 doi: 10.5281/zenodo.23082922
 identifiers:
   - type: doi

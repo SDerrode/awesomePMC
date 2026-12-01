@@ -13,8 +13,8 @@ algorithm preserves the locality of the classical Hilbert curve.
 Re-licensing notice
 -------------------
 This file is redistributed under its original licence (BSD-2-Clause), which
-is permissive and compatible with the MIT licence of the surrounding
-``awesomePMC`` project. Do not modify the SPDX header below.
+is permissive and compatible with the AGPL-3.0-or-later licence of the
+surrounding ``awesomePMC`` project. Do not modify the SPDX header below.
 """
 
 # SPDX-License-Identifier: BSD-2-Clause

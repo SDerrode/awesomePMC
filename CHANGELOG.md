@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — the license: AGPL-3.0-or-later instead of MIT
+
+- awesomePMC is now released under the GNU Affero General Public License,
+  version 3 or (at your option) any later version, like its sibling
+  libraries pmmforecast, awesomePKF and awesomeTMC. `LICENSE` holds the
+  verbatim GNU text; `pyproject.toml` (`license = "AGPL-3.0-or-later"`),
+  `CITATION.cff` and `.zenodo.json` say so, and the README's License section
+  gives the copyright notice and what the license asks in practice.
+- Using the library, for research or inside an organisation, asks nothing.
+  Distributing a modified version, or a program built on it, must be done
+  under the same license with the source code; running a modified version
+  as a network service must offer its source code to its users.
+- Not retroactive: versions up to 1.6.1 were released under the MIT license
+  and remain available under it.
+- `pmcprg/pmc/_gilbert.py` (vendored) keeps its BSD-2-Clause license, which
+  is compatible with the AGPL.
+
 ### Added — the software's DOI
 
 - Zenodo archived 1.6.1: concept DOI
