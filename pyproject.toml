@@ -34,7 +34,7 @@ keywords = [
     "signal processing",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Environment :: X11 Applications :: Qt",
     "Intended Audience :: Science/Research",
@@ -180,7 +180,7 @@ ignore = ["E702"]
 path = "pmcprg/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["pmcprg"]
+packages = ["pmcprg", "awesomepmc"]   # awesomepmc: alias of pmcprg (same modules)
 # Mirror the sdist exclusion: without it `pip install .` ships the 27 test
 # files into site-packages, and a wheel built from the repo differs from one
 # built from the sdist (audit P-13).
@@ -194,6 +194,7 @@ exclude = [
 # project root with a leading "/".
 include = [
     "/pmcprg/",
+    "/awesomepmc/",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",

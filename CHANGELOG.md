@@ -11,6 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.7.1] - 2026-12-03
+
+Packaging and metadata only: no library code change, no result change.
+
+### Added
+
+- `awesomepmc` import name, matching the distribution name: `import awesomepmc`
+  and `import awesomepmc.<module>` return the very same module objects as
+  `pmcprg` / `pmcprg.<module>` (same classes, so `isinstance` checks behave the
+  same). `pmcprg` remains where the code lives; both names are supported, with
+  no deprecation warning.
+- `codemeta.json` (CodeMeta 3.0), generated from `CITATION.cff` and
+  `pyproject.toml`, so that HAL pre-fills software deposits from the
+  Software Heritage archive of a release.
+
+### Changed
+
+- Development status classifier: `5 - Production/Stable` (was `4 - Beta`).
+
+---
+
 ## [1.7.0] - 2026-12-01
 
 The license changes to AGPL-3.0-or-later. No library code change, no
