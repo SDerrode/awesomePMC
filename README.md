@@ -154,6 +154,7 @@ package packages for reuse.*
 - [Documentation](#documentation)
 - [Contributing](#contributing)
 - [Folder structure](#folder-structure)
+- [Use with an AI agent](#use-with-an-ai-agent)
 - [Citation and references](#citation-and-references)
 - [License](#license)
 
@@ -1124,6 +1125,32 @@ awesomePMC/
 ├── pyproject.toml
 └── requirements.txt
 ```
+
+---
+
+## Use with an AI agent
+
+[markov-ts](https://github.com/SDerrode/markov-ts) is an MCP server that lets an AI agent (Claude, or any MCP
+client) drive awesomePMC in natural language: simulate a pairwise or hidden Markov chain with copula margins,
+classify (segment) a series, estimate a model without labels (ICE or SEM, with automatic copula selection),
+and forecast, with figures.
+
+```bash
+pip install "markov-ts[pmc]"
+claude mcp add markov-ts -- markov-ts
+```
+
+With Claude Code, also copy [`CLAUDE.md`](https://github.com/SDerrode/markov-ts/blob/main/examples/CLAUDE.md)
+into the folder you work from, so that questions on the papers go to markov-ts rather than to local files or
+the web.
+
+Example questions:
+
+- *"Segment this series into two regimes with a PMC model and show the result."*
+- *"Estimate a two-state model on data.csv without labels and give the copula selected for each regime."*
+- *"Forecast the next 20 values with the fitted model."*
+
+See the [markov-ts README](https://github.com/SDerrode/markov-ts#readme) for the full list of capabilities.
 
 ---
 
