@@ -244,6 +244,23 @@ def test_unknown_multiplier_law_raises():
         exchangeability_test(x, x, bootstrap="multiplier", multiplier="bogus")
 
 
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+@pytest.mark.parametrize("which", ["exchangeability", "radial", "rosenblatt"])
+def test_non_finite_input_raises(which, bad):
+    """audit 2026-12 #6: one NaN used to give T=0, p=1 ("exchangeable")."""
+    from pmcprg.diagnostics.radial_symmetry import radial_symmetry_test
+    from pmcprg.diagnostics.rosenblatt import rosenblatt_gof_test
+    x, y = CopulaGaussian(tau_k=0.3).sample(50, seed=1).T
+    x[7] = bad
+    call = {
+        "exchangeability": lambda: exchangeability_test(x, y, B=5),
+        "radial": lambda: radial_symmetry_test(x, y, B=5),
+        "rosenblatt": lambda: rosenblatt_gof_test(x, y, CopulaGaussian, B=5),
+    }[which]
+    with pytest.raises(ValueError, match="NaN or inf"):
+        call()
+
+
 def test_multiplier_bootstrap_independence_never_rejects():
     cop = CopulaProduct(tau_k=0.0)
     for seed in range(5):

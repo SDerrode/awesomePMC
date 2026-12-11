@@ -127,13 +127,15 @@ def _as_2d(sample: np.ndarray, name: str) -> np.ndarray:
     return arr
 
 
-def _mecdf_batch(sample: np.ndarray, points: np.ndarray) -> np.ndarray:
+def _mecdf_batch(sample: np.ndarray, points: np.ndarray, strict: bool = False) -> np.ndarray:
     """Vectorised multivariate empirical CDF at every row of ``points``.
 
     Parameters
     ----------
     sample : (N, d) — observations.
     points : (M, d) — query points.
+    strict : count ``sample < point`` (every coordinate) instead of ``<=`` —
+             the left limit ``F̂(x⁻)`` at a jump.
 
     Returns
     -------
@@ -151,7 +153,8 @@ def _mecdf_batch(sample: np.ndarray, points: np.ndarray) -> np.ndarray:
             "_mecdf_batch: sample/points dims must agree; got "
             f"{sample.shape} vs {points.shape}."
         )
-    le = np.all(sample[None, :, :] <= points[:, None, :], axis=2)   # (M, N)
+    cmp = np.less if strict else np.less_equal
+    le = np.all(cmp(sample[None, :, :], points[:, None, :]), axis=2)   # (M, N)
     return le.mean(axis=1)
 
 
@@ -279,10 +282,14 @@ def mks_1samp(
         indicator = (np.rint(N * f_emp_h).astype(np.int64) == idx_gate)
         diff[:, h] = np.abs(f_emp_h - f_ref_h) * indicator
 
-    # h=0 column also considers the deviation at the data points themselves.
+    # h=0 column also considers the deviation at the data points themselves,
+    # on both sides of each jump: F̂(x) and its left limit F̂(x⁻) (audit
+    # 2026-12 #15; in 1-D this is exactly scipy's D = max(D⁺, D⁻)).
     f_emp_xi   = _mecdf_batch(sample, sample)
+    f_emp_lt   = _mecdf_batch(sample, sample, strict=True)
     f_ref_xi   = _eval_cdf_grid(cdf, sample)
-    diff[:, 0] = np.maximum(diff[:, 0], np.abs(f_emp_xi - f_ref_xi))
+    diff[:, 0] = np.maximum.reduce([diff[:, 0], np.abs(f_emp_xi - f_ref_xi),
+                                    np.abs(f_emp_lt - f_ref_xi)])
 
     stat   = float(diff.max())
     crit   = _critical_1samp(N, dim, alpha, asymptotic=asymptotic)
@@ -351,10 +358,14 @@ def mks_2samp(
         indicator = (np.rint(N_a * f_emp_a_h).astype(np.int64) == idx_gate)
         diff[:, h] = np.abs(f_emp_a_h - f_emp_b_h) * indicator
 
-    # h=0 column also considers the deviation at the data points of sample_a.
+    # h=0 column also considers the deviation at the data points of sample_a,
+    # with ``<=`` and with the strict ``<`` left limit (audit 2026-12 #15).
     f_emp_a_xi = _mecdf_batch(sample_a, sample_a)
     f_emp_b_xi = _mecdf_batch(sample_b, sample_a)
-    diff[:, 0] = np.maximum(diff[:, 0], np.abs(f_emp_a_xi - f_emp_b_xi))
+    f_emp_a_lt = _mecdf_batch(sample_a, sample_a, strict=True)
+    f_emp_b_lt = _mecdf_batch(sample_b, sample_a, strict=True)
+    diff[:, 0] = np.maximum.reduce([diff[:, 0], np.abs(f_emp_a_xi - f_emp_b_xi),
+                                    np.abs(f_emp_a_lt - f_emp_b_lt)])
 
     stat   = float(diff.max())
     crit   = _critical_2samp(N_a, N_b, dim, alpha, asymptotic=asymptotic)

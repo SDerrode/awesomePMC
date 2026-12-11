@@ -172,6 +172,8 @@ from pmcprg.copulas._weighted import (  # noqa: F401  (re-exported names)
     _XVCIC_PURGE,
 )
 from pmcprg.pmc.inference import (
+    _as_series,
+    _missing_rows,
     backward,
     forward,
     joint_posteriors,
@@ -1505,26 +1507,26 @@ _IMPUTE_FAMILY_RULE: str = "pooled"
 _GAP_DRAW: str = "nodes"
 
 
+#: Upper bounds of the size keys of an ICE/SEM config: a model TOML is
+#: untrusted input, and these keys scale run time and memory.
+_CFG_SIZE_LIMITS: dict[str, int] = {
+    "missing_draws": 10_000, "n_starts": 1000, "max_iter": 100_000,
+}
+
+
 def _check_missing_cfg(cfg: dict) -> None:
-    """Validate the missing-data keys of a merged ICE/SEM config."""
+    """Validate the missing-data and size keys of a merged ICE/SEM config."""
     strategy = cfg.get("missing_strategy", DEFAULT_MISSING_STRATEGY)
     if strategy not in MISSING_STRATEGIES:
         raise ValueError(
             f"Unknown missing_strategy {strategy!r}. Valid: {list(MISSING_STRATEGIES)}"
         )
-    draws = cfg.get("missing_draws", DEFAULT_MISSING_DRAWS)
-    if isinstance(draws, bool) or int(draws) != draws or int(draws) < 1:
-        raise ValueError(f"missing_draws must be an integer ≥ 1, got {draws!r}.")
-    nodes = cfg.get("gap_nodes")
-    if nodes is not None and (isinstance(nodes, bool) or int(nodes) != nodes or int(nodes) < 2):
-        raise ValueError(f"gap_nodes must be an integer ≥ 2, got {nodes!r}.")
-
-
-def _missing_rows_or_none(Y: np.ndarray) -> np.ndarray | None:
-    """Mask (N,) of the missing rows of Y, or ``None`` when Y is complete."""
-    from pmcprg.pmc.gaps import missing_mask
-    miss = missing_mask(Y)
-    return miss if miss.any() else None
+    from pmcprg.pmc.gaps import _resolve_nodes
+    for key, top in _CFG_SIZE_LIMITS.items():
+        val = cfg.get(key, DEFAULT_MISSING_DRAWS if key == "missing_draws" else 1)
+        if isinstance(val, bool) or int(val) != val or not 1 <= int(val) <= top:
+            raise ValueError(f"{key} must be an integer in [1, {top}], got {val!r}.")
+    _resolve_nodes(cfg.get("gap_nodes"))
 
 
 # ---------------------------------------------------------------------------
@@ -1718,7 +1720,7 @@ def _gap_e_step(
         trans, alphas, out.log_lik = W, list(alpha_hat), float(ll)
 
     if n_draws:
-        U = gaps._ffbs(trans, alphas, log_space, rng, int(n_draws))
+        U = gaps._ffbs(trans, alphas, log_space, rng, int(n_draws), gaps._log_trans(model, Y, chain))
         idx = np.nonzero(miss)[0]
         Yd = np.repeat(np.asarray(Y, dtype=float)[None], int(n_draws), axis=0)
         if grid is not None:
@@ -2406,7 +2408,7 @@ def _warmstart_from_kmeans(
     endpoints of those pairs, copulas on those pairs. A complete ``Y`` takes
     the historical path unchanged.
     """
-    miss = _missing_rows_or_none(Y)
+    miss = _missing_rows(Y)
     if miss is not None:
         return _warmstart_from_kmeans_missing(
             model, Y, miss, random_state=random_state, fit_margins=fit_margins,
@@ -2612,7 +2614,8 @@ def ice(
     :func:`pmcprg.pmc.missingness_lr.missingness_lr_test`.
     """
     cfg = _parse_ice_cfg(model, ice_cfg)
-    miss = _missing_rows_or_none(Y)
+    Y = _as_series(model, Y)
+    miss = _missing_rows(Y)
     if miss is not None:
         logger.info(
             "ICE: %d of %d observations missing (%.1f %%) — observed-data "
@@ -2730,7 +2733,7 @@ def _ice_single_run(
     holding the best one costs one model, not one per iteration.
     """
     return_best = bool(cfg.get("return_best_iterate", False))
-    miss = _missing_rows_or_none(Y)
+    miss = _missing_rows(Y)
     strategy = str(cfg.get("missing_strategy", DEFAULT_MISSING_STRATEGY))
     n_draws = int(cfg.get("missing_draws", DEFAULT_MISSING_DRAWS))
     gap_nodes = cfg.get("gap_nodes")

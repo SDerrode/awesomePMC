@@ -199,6 +199,18 @@ def test_univariate_statistic_close_to_scipy_two_sample():
     assert abs(res.statistic - ref) < 0.06
 
 
+@pytest.mark.parametrize("shift", [0.0, 2.0])
+def test_univariate_statistic_equals_scipy_d(shift):
+    """audit 2026-12 #15: the left-limit gap |F(x) - F_n(x-)| was missed
+    (0.76 where scipy's D is 0.96 on a shifted sample)."""
+    rng = np.random.default_rng(1)
+    x = rng.standard_normal(size=50) + shift
+    one = mks_1samp(x, lambda t: float(_ss.norm.cdf(t[0]))).statistic
+    assert one == pytest.approx(_ss.kstest(x, _ss.norm.cdf).statistic, abs=1e-12)
+    b = rng.standard_normal(size=40)
+    assert mks_2samp(x, b).statistic == pytest.approx(_ss.ks_2samp(x, b).statistic, abs=1e-12)
+
+
 # ---------------------------------------------------------------------------
 # 3-D smoke test
 # ---------------------------------------------------------------------------

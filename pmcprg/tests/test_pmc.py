@@ -547,3 +547,13 @@ def test_ice_convergence_pmc():
     tau11 = fitted.copula(1, 1).params["tau_k"]
     assert abs(tau00 - 0.6) < 0.15, f"τ00={tau00:.3f}"
     assert abs(tau11 - 0.6) < 0.15, f"τ11={tau11:.3f}"
+
+
+def test_legacy_variant_sets_are_deprecated():
+    """Audit 2026-12 #19: the alias sets still work, with a DeprecationWarning."""
+    import pmcprg.pmc.model as model_mod
+    from pmcprg.pmc.model import Variant
+    with pytest.warns(DeprecationWarning, match="Variant.uses_copula"):
+        assert model_mod.USES_COPULA == {v for v in Variant if v.uses_copula}
+    with pytest.warns(DeprecationWarning):
+        assert model_mod.PER_CLASS_MARGIN == {v for v in Variant if v.per_class_margin}

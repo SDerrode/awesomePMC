@@ -155,7 +155,7 @@ from pmcprg.pmc._estim_common import (
     snapshot_tau_family,
     warmstart_from_kmeans,
 )
-from pmcprg.pmc.inference import forward, precompute_weights, sample_posterior
+from pmcprg.pmc.inference import _as_series, forward, precompute_weights, sample_posterior
 from pmcprg.pmc.model     import PMCModel
 
 logger = logging.getLogger(__name__)
@@ -318,6 +318,7 @@ def sem(
     (``trace.degenerate``, one WARNING line).
     """
     cfg = _parse_sem_cfg(model, sem_cfg)
+    Y = _as_series(model, Y)
     from pmcprg.pmc.gaps import missing_mask
     miss = missing_mask(Y)
     if miss.any():

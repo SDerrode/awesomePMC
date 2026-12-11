@@ -320,6 +320,16 @@ def test_integral_rel_error_reports_the_node_density_limit():
     assert abs(a / b - 1.0) > 1e-2
 
 
+def test_large_integral_rel_error_is_logged(caplog):
+    """audit 2026-12 #7b: 13 % at Clayton τ = 0.95 was stored, never reported."""
+    uv = _pseudo(CopulaClayton(tau_k=0.95).sample(300, seed=_seed("relerr-warn")))
+    with caplog.at_level(logging.WARNING, logger="pmcprg"):
+        f = dpd_fit(CopulaClayton, uv, 0.5)
+    assert f.integral_rel_error > 1e-2
+    assert any("integral_rel_error" in r.getMessage() for r in caplog.records), \
+        [r.getMessage() for r in caplog.records]
+
+
 # ===========================================================================
 # (c) The estimator
 # ===========================================================================

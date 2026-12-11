@@ -683,6 +683,11 @@ def dpd_fit(family, uv, alpha: float, weights=None) -> DPDFit:
     else:
         fine = integral_c_power(cop, alpha, refined=True)
         rel_err = abs(fine - integ) / abs(fine) if fine != 0.0 else float("nan")
+        if not rel_err <= 1e-2:
+            logger.warning("%s: at alpha=%g, tau=%.6g the integral of c^(1+alpha) moves by "
+                           "%.3g between the two quadrature designs (integral_rel_error); "
+                           "the DPD estimate may be biased.", cls.__name__, alpha, tau_hat,
+                           rel_err)
     var, var_rel = _dpd_variance(cls, entry, tau_hat, alpha)
     return DPDFit(
         family=cls.__name__, alpha=alpha, copula=cop, tau_k=float(tau_hat),

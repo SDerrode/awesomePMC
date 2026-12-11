@@ -136,7 +136,7 @@ def test_with_missingness_returns_a_modified_copy():
     assert ms.missingness == StateMissingness(rates=(0.1, 0.4))
     assert ms.raw["missingness"] == {"mechanism": "state", "rates": [0.1, 0.4]}
     assert {k: v for k, v in ms.raw.items() if k != "missingness"} == m.raw
-    assert ms.path == m.path
+    assert ms.path is None                     # no file of its own (audit 2026-12 #13)
     mm = ms.with_missingness({"mechanism": "state-markov", "onset": [0.1, 0.2],
                               "persistence": [0.3, 0.4]})
     assert mm.missingness == StateMarkovMissingness(onset=(0.1, 0.2), persistence=(0.3, 0.4))
@@ -250,3 +250,15 @@ def test_all_missing_sequence_under_a_mechanism():
         alpha = alpha / alpha.sum()
     assert ll == pytest.approx(sum(math.log(c) for c in lik), abs=1e-13)
     np.testing.assert_allclose(g[-1], alpha, atol=1e-15)
+
+
+def test_save_without_a_file_of_its_own_refuses(tmp_path):
+    """Audit 2026-12 #13: from_dict(raw).save() wrote a file named 'memory', and
+    with_missingness(...).save() overwrote the source TOML."""
+    m = PMCModel(FIXTURE)
+    before = Path(FIXTURE).read_bytes()
+    for copy_ in (PMCModel.from_dict(m.raw), m.with_missingness(StateMissingness(rates=[0.1, 0.4]))):
+        with pytest.raises(ValueError, match="no file of its own"):
+            copy_.save()
+        assert copy_.save(tmp_path / "x.toml") == tmp_path / "x.toml"
+    assert Path(FIXTURE).read_bytes() == before

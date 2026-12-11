@@ -16,10 +16,6 @@ square iff θ ∈ [−1/2, 1/4]. Positivity at (1,0) gives θ ≤ 1/4, hence
 θ ∈ [−1/2, 0) would be admissible too (τ down to −0.34) but is excluded
 there.
 
-Analytical majorant (verified, piecewise):
-  u_left ∈ [0, 0.5] : M = 1 + 2θ(1 − 3·u²)
-  u_left ∈ (0.5, 1] : M = 1 + 2θ(−3·u² + 6·u − 2)
-
 Reference: Nelsen, R. B. (2006). *An Introduction to Copulas*, 2nd ed.,
 Springer, ch. 3 (copulas with cubic sections); Nelsen, R. B., Quesada-Molina, J. J. &
 Rodríguez-Lallena, J. A. (1997). Bivariate copulas with cubic sections.
@@ -160,14 +156,6 @@ class CopulaCubSec(CopulaVirt):
         result = v * (1.0 + 2.0*self.theta*(1.0-v)*(1.0+v - 3.0*u*u - 6.0*u*v + 6.0*u*u*v))
         return float(np.clip(result, 0.0, 1.0))
 
-    def majorant(self, u_left: float) -> float:
-        """Analytical majorant (verified)."""
-        u = u_left
-        if u <= 0.5:
-            return 1.0 + 2.0 * self.theta * (-3.0*u*u + 1.0)
-        else:
-            return 1.0 + 2.0 * self.theta * (-3.0*u*u + 6.0*u - 2.0)
-
     def tail_dependence(self) -> tuple[float, float]:
         """Cubic-section copula has zero tail dependence."""
         return 0.0, 0.0
@@ -183,8 +171,6 @@ if __name__ == '__main__':
     print(f'pdf(0.3, 0.7)  = {cop.pdf([0.3, 0.7]):.6f}')
     print(f'cdf(0.3, 0.7)  = {cop.cdf([0.3, 0.7]):.6f}')
     print(f'h(0.7 | 0.3)   = {cop.conditional_cdf(0.7, 0.3):.6f}')
-    print(f'majorant(0.2)  = {cop.majorant(0.2):.6f}  [piecewise analytical]')
-    print(f'majorant(0.8)  = {cop.majorant(0.8):.6f}')
     print('tail dep : λ_L = λ_U = 0  (τ_max = 33/200 = 0.165)')
 
     plot_dir = Path('./data/Plots/Copulas')

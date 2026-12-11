@@ -684,6 +684,7 @@ from pmcprg.copulas.elliptical.gaussian import CopulaGaussian, _norm_quantile
 from pmcprg.exceptions import IncompatibleObservationError
 from pmcprg.numerics import EPS, ONE_MINUS_EPS, MIN_POSITIVE
 from pmcprg.pmc import inference as _inf
+from pmcprg.pmc.inference import missing_mask, needs_grid
 from pmcprg.pmc.model import PMCModel
 
 logger = logging.getLogger(__name__)
@@ -708,6 +709,9 @@ __all__ = [
 
 #: Default number of Gauss–Legendre nodes of the quadrature grid.
 DEFAULT_GAP_NODES = 64
+#: Largest accepted ``gap_nodes``: the grid recursions hold (G, G) matrices,
+#: 723 MB at G = 2000 and about 46 GB at G = 16000.
+MAX_GAP_NODES = 4096
 #: Default quantile levels reported by :func:`impute` and :func:`forecast`.
 DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
 
@@ -716,29 +720,14 @@ DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
 # Masks and dispatch helpers
 # ---------------------------------------------------------------------------
 
-def missing_mask(Y) -> np.ndarray:
-    """Boolean mask (N,) of the missing rows of Y (any non-finite component)."""
-    fin = np.isfinite(np.asarray(Y, dtype=float))
-    if fin.ndim > 1:
-        fin = fin.reshape(fin.shape[0], -1).all(axis=1)
-    return ~fin
-
-
-def needs_grid(model: PMCModel) -> bool:
-    """True when a missing y must be integrated on the quadrature grid.
-
-    The transition depends on the value of y_n for HMC-DN and PMC (copula) and
-    for PMC-IN with pair margins (A_ij(y_n) ∝ p_ij f_ij(y_n)); HMC-IN, HMC-IN2
-    and PMC-IN with state margins admit the exact shortcut.
-    """
-    return bool(model.variant.uses_copula or model.margin_structure == "pair")
-
-
-def _resolve_nodes(gap_nodes) -> int:
-    G = DEFAULT_GAP_NODES if gap_nodes is None else int(gap_nodes)
-    if G < 2:
-        raise ValueError(f"gap_nodes must be an integer ≥ 2, got {gap_nodes!r}.")
-    return G
+def _resolve_nodes(gap_nodes, max_nodes: int = MAX_GAP_NODES) -> int:
+    if gap_nodes is None:
+        return DEFAULT_GAP_NODES
+    if isinstance(gap_nodes, (bool, np.bool_)) or int(gap_nodes) != gap_nodes \
+            or not 2 <= int(gap_nodes) <= max_nodes:
+        raise ValueError(
+            f"gap_nodes must be an integer in [2, {max_nodes}], got {gap_nodes!r}.")
+    return int(gap_nodes)
 
 
 def _check_quantiles(quantiles) -> tuple[float, ...]:
@@ -993,10 +982,11 @@ def _reference_mixture(model: PMCModel) -> tuple[np.ndarray, list]:
 _T_POWER = 2
 
 
-def reference_grid(model: PMCModel, gap_nodes: int | None = None) -> QuadratureGrid:
+def reference_grid(model: PMCModel, gap_nodes: int | None = None, *,
+                   _max_nodes: int = MAX_GAP_NODES) -> QuadratureGrid:
     """The G-node quadrature grid of the reference law g_ref of ``model``."""
     _check_grid_supported(model)
-    G = _resolve_nodes(gap_nodes)
+    G = _resolve_nodes(gap_nodes, _max_nodes)
     x, W = _leg.leggauss(G)
     s = 0.5 * (x + 1.0)
     ws = 0.5 * W
@@ -1395,6 +1385,24 @@ def _bridges(F, B, model: PMCModel | None = None):
             np.where(w > 0.0, ex, 1.0))
 
 
+def _repeat_push(model: PMCModel, *, reverse: bool):
+    """:func:`_push` that returns its last result again when called with
+    bit-identical arguments: it is a pure function of the components of the
+    previous depth (and the model), and deep in a long gap they stop changing
+    — a 2 000-row gap pushed every depth again otherwise."""
+    last: list = []
+
+    def push(*args):
+        args = [np.asarray(a) for a in args]
+        if last and all(a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
+                        for a, b in zip(args, last[0])):
+            return last[1]
+        out = _push(model, *args, reverse=reverse)
+        last[:] = [args, out]
+        return out
+    return push
+
+
 def _rows(x, keep):
     """Per-position arrays (P, C) restricted to the rows ``keep``; shared (C,) ones as they are."""
     x = np.asarray(x)
@@ -1459,6 +1467,7 @@ def _gap_proposals(model: PMCModel, yL, yR, L, *, fwd0=None, w_in=None, w_out=No
                 model, *[np.asarray(x)[runs] if np.ndim(x) == 2 else x for x in fwd0], reverse=False)
         cur = (lam, loc, sc, st, sy, ks, es)
     d = 1
+    push = _repeat_push(model, reverse=False)
     while runs.size:
         lam, loc, sc, st, sy, ks, es = cur
         rows = off[runs] + d - 1
@@ -1471,8 +1480,7 @@ def _gap_proposals(model: PMCModel, yL, yR, L, *, fwd0=None, w_in=None, w_out=No
         runs = runs[keep]
         if not runs.size:
             break
-        cur = _push(model, lam[keep], loc[keep], sc[keep], _rows(st, keep), _rows(sy, keep),
-                    reverse=False)
+        cur = push(lam[keep], loc[keep], sc[keep], _rows(st, keep), _rows(sy, keep))
         d += 1
     # backward components, depth by depth from the right neighbour
     runs = np.nonzero(np.isfinite(yR) & (L >= 1))[0]
@@ -1481,6 +1489,7 @@ def _gap_proposals(model: PMCModel, yL, yR, L, *, fwd0=None, w_in=None, w_out=No
             model, yR[runs], reverse=True, w=None if w_out is None else np.asarray(w_out)[runs])
         ks = sc
         d = 1
+        push = _repeat_push(model, reverse=True)
         while True:
             rows = off[runs + 1] - d
             put((Bl, Bm, Bs), rows, (lam, loc, sc), lam.shape[1])
@@ -1491,8 +1500,8 @@ def _gap_proposals(model: PMCModel, yL, yR, L, *, fwd0=None, w_in=None, w_out=No
             runs = runs[keep]
             if not runs.size:
                 break
-            lam, loc, sc, st, sy, ks, es = _push(model, lam[keep], loc[keep], sc[keep],
-                                                 _rows(st, keep), _rows(sy, keep), reverse=True)
+            lam, loc, sc, st, sy, ks, es = push(lam[keep], loc[keep], sc[keep],
+                                                _rows(st, keep), _rows(sy, keep))
             d += 1
 
     def norm(x):
@@ -5005,7 +5014,7 @@ def _posterior(model, Y, gap_nodes, xi, *, ev=_inf._FROM_MODEL):
     and ``(chain, alphas, betas)`` for the grid. ``ev``: evidence factors,
     by default those of ``model.missingness`` on the mask of Y.
     """
-    Y = np.asarray(Y, dtype=float)
+    Y = np.asarray(_inf._as_series(model, Y), dtype=float)
     _check_length(Y)
     miss = missing_mask(Y)
     if ev is _inf._FROM_MODEL:
@@ -5048,7 +5057,7 @@ def _grid_sample(model, Y, miss, rng, gap_nodes, return_y):
     _check_grid_supported(model)
     grid = reference_grid(model, gap_nodes)
     chain, alphas, _, _ = _run_chain(model, Y, miss, grid, backward=False)
-    U = _ffbs(chain.trans, alphas, chain.log, rng, 1)[0]
+    U = _ffbs(chain.trans, alphas, chain.log, rng, 1, _log_trans(model, Y, chain))[0]
     X, Yc = _decode_path(U, miss, chain, Y)
     return (X, Yc) if return_y else X
 
@@ -5078,21 +5087,52 @@ def _draw_rows(w: np.ndarray, rng: np.random.Generator, fallback: np.ndarray) ->
     return idx
 
 
-def _ffbs(trans, alphas, log: bool, rng: np.random.Generator, S: int) -> np.ndarray:
-    """S joint draws of the (augmented) path; (S, N) indices."""
+def _ffbs_log_weights(alpha: np.ndarray, LT: np.ndarray) -> np.ndarray:
+    """Rows ∝ α · exp(LT) (S, S_n), scaled by their largest term."""
+    L = np.log(alpha)[None, :] + LT
+    mx = np.max(L, axis=1, keepdims=True)
+    return np.where(np.isfinite(mx), np.exp(L - np.where(np.isfinite(mx), mx, 0.0)), 0.0)
+
+
+def _log_trans(model: PMCModel, Y, chain: "_Chain | None" = None):
+    """Zero-argument callable: the transitions in log space, for the degenerate
+    rows of :func:`_ffbs`'s linear pass — the log weights of the exact
+    shortcut, or the chain rebuilt in log space on the same grids."""
+    if chain is None:
+        return lambda: _inf._log_transition_weights(model, np.asarray(Y, dtype=float))[0]
+    if chain.log:
+        return None
+    return lambda: _Chain(chain.model, chain.Y, chain.miss, chain.grid, log=True,
+                          ev=chain.ev, grids=chain.grids).trans
+
+
+def _ffbs(trans, alphas, log: bool, rng: np.random.Generator, S: int,
+          log_trans=None) -> np.ndarray:
+    """S joint draws of the (augmented) path; (S, N) indices.
+
+    ``log_trans`` (linear ``trans`` only): zero-argument callable returning the
+    same transitions in log space (:func:`_log_trans`), called once at the
+    first row whose linear weights α_n · trans[n][:, u_{n+1}] all underflow;
+    such rows are drawn from the log weights, keeping their conditioning on
+    u_{n+1}. Other rows are untouched."""
     N = len(alphas)
     U = np.empty((S, N), dtype=int)
     last = np.broadcast_to(alphas[N - 1], (S, alphas[N - 1].size))
     U[:, N - 1] = _draw_rows(np.array(last), rng, alphas[N - 1])
+    LT = None
     with np.errstate(divide="ignore", under="ignore", over="ignore", invalid="ignore"):
         for n in range(N - 2, -1, -1):
             T = trans[n][:, U[:, n + 1]].T                 # (S, S_n)
             if log:
-                L = np.log(alphas[n])[None, :] + T
-                mx = np.max(L, axis=1, keepdims=True)
-                w = np.where(np.isfinite(mx), np.exp(L - np.where(np.isfinite(mx), mx, 0.0)), 0.0)
+                w = _ffbs_log_weights(alphas[n], T)
             else:
                 w = alphas[n][None, :] * T
+                tot = w.sum(axis=1)
+                bad = ~(np.isfinite(tot) & (tot > 0.0))
+                if log_trans is not None and bad.any():
+                    if LT is None:
+                        LT = log_trans()
+                    w[bad] = _ffbs_log_weights(alphas[n], LT[n][:, U[bad, n + 1]].T)
             U[:, n] = _draw_rows(w, rng, alphas[n])
     return U
 
@@ -5445,7 +5485,8 @@ def _grid_laws(chain: _Chain, alphas, betas, positions: np.ndarray, mass: np.nda
         # by blocks of positions (:data:`_CHUNK`): the Nyström density takes
         # (P, 5G, K, K) margins and kernels, every position alone
         positions = np.asarray(positions)
-        ref_fine = reference_grid(chain.model, _NYSTROM_FACTOR * ref.G)
+        ref_fine = reference_grid(chain.model, _NYSTROM_FACTOR * ref.G,
+                                  _max_nodes=_NYSTROM_FACTOR * MAX_GAP_NODES)
         P, Mf = len(grids), _NYSTROM_FACTOR * G
         fine = [None] * P
         fine_mass = np.empty((P, Mf))
@@ -5595,7 +5636,7 @@ def impute(
     Imputation — see its docstring. A Y without missing rows gives empty
     per-position arrays.
     """
-    Y = np.asarray(Y, dtype=float)
+    Y = np.asarray(_inf._as_series(model, Y), dtype=float)
     qs = _check_quantiles(quantiles)
     n_samples = int(n_samples)
     if n_samples < 0:
@@ -5610,7 +5651,7 @@ def impute(
         if n_samples > 0:
             # the draws first (they need the transitions, the laws below do not)
             gen = np.random.default_rng(rng)
-            U = _ffbs(chain.trans, alphas, chain.log, gen, n_samples)
+            U = _ffbs(chain.trans, alphas, chain.log, gen, n_samples, _log_trans(model, Y, chain))
             x_s = np.where(post.miss[None, :], U // chain.G, U).astype(int)
             y_s = _node_draws(chain, U[:, idx], idx)
         chain._forget()          # the transitions are not needed any more (module docstring, "Memory")
@@ -5636,7 +5677,7 @@ def impute(
         W = run[0]
         trans = [W[n] for n in range(len(Y) - 1)]
         alphas = list(post.alpha_hat)
-        x_s = _ffbs(trans, alphas, False, gen, n_samples)
+        x_s = _ffbs(trans, alphas, False, gen, n_samples, _log_trans(model, Y))
         y_s = _draw_state_margins(model, x_s[:, idx], gen)
     return Imputation(index=idx, mean=mean, sd=sd, quantiles=qs, quantile_values=qv,
                       gamma=post.gamma[idx], log_lik=post.log_lik, Y_mean=Y_mean,
@@ -5827,7 +5868,7 @@ def forecast(
     -------
     Forecast — see its docstring.
     """
-    Y = np.asarray(Y, dtype=float)
+    Y = np.asarray(_inf._as_series(model, Y), dtype=float)
     qs = _check_quantiles(quantiles)
     h = int(h)
     if h < 1:

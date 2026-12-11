@@ -154,9 +154,8 @@ module's docstring), so
 with ``α_n = √n(C_n − C)`` the empirical copula process, unchanged from
 radial symmetry. Its multiplier-CLT linearisation (Rémillard & Scaillet 2009;
 Kojadinovic & Yan 2011) is the identical plug-in of
-:func:`pmcprg.diagnostics.radial_symmetry._empirical_copula_partials`'s
-construction (duplicated here, see below, to keep this module
-self-contained):
+:func:`pmcprg.diagnostics._empirical._empirical_copula_partials`'s
+construction, shared with radial symmetry:
 
     α_n^ξ(u, v) = n^{-1/2} Σ_{i=1}^n ξ_i [1{û_i ≤ u, v̂_i ≤ v} − C_n(u, v)
                   − Ċ_1(u, v)(1{û_i ≤ u} − u) − Ċ_2(u, v)(1{v̂_i ≤ v} − v)],
@@ -251,20 +250,24 @@ References
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import kendalltau, rankdata
+from scipy.stats import kendalltau
 
 from pmcprg._parallel import map_replicates, resolve_n_jobs
+from pmcprg.diagnostics._empirical import (
+    _check_finite,
+    _empirical_copula_at,
+    _fit_gaussian_surrogate,
+    _paired_multiplier_draws,
+    _pseudo_obs,
+)
 from pmcprg.diagnostics.dependent_multiplier import (
     MULTIPLIER_KERNELS,
     MULTIPLIER_LAWS,
-    draw_multipliers,
     resolve_block_length,
 )
-from pmcprg.numerics import EPS_MINUS_ONE, ONE_MINUS_EPS
 
 logger = logging.getLogger(__name__)
 
@@ -328,25 +331,6 @@ class ExchangeabilityResult:
     block_length: int = 1
 
 
-def _pseudo_obs(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = len(x)
-    u = rankdata(x, method="average") / (n + 1)
-    v = rankdata(y, method="average") / (n + 1)
-    return u, v
-
-
-def _empirical_copula_at(u_query: np.ndarray, v_query: np.ndarray,
-                          u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """``C_n(u_query_k, v_query_k)`` for every query point, vectorised as an
-    ``(m, n)`` boolean matrix — same pattern as
-    :func:`pmcprg.diagnostics.radial_symmetry._empirical_copula_at` and
-    :func:`pmcprg.diagnostics.rosenblatt._empirical_cdf_at`, duplicated
-    rather than imported so this module stays self-contained."""
-    le_u = u[None, :] <= u_query[:, None]
-    le_v = v[None, :] <= v_query[:, None]
-    return (le_u & le_v).mean(axis=1)
-
-
 def exchangeability_statistic(u: np.ndarray, v: np.ndarray) -> float:
     """``T_n`` of the module docstring, from pseudo-observations already in [0, 1].
 
@@ -366,12 +350,6 @@ def exchangeability_statistic(u: np.ndarray, v: np.ndarray) -> float:
     return float(n * np.mean(diff ** 2))
 
 
-def _fit_gaussian_surrogate(tau_hat: float):
-    from pmcprg.copulas import CopulaGaussian
-    tau = max(EPS_MINUS_ONE, min(ONE_MINUS_EPS, float(tau_hat)))
-    return CopulaGaussian(tau_k=tau)
-
-
 def _surrogate_replicate(shared, seed: int) -> float:
     """``T_n^(b)`` of one Gaussian-surrogate replicate — top-level so a worker
     process can unpickle it (``n_jobs``, audit FR-14)."""
@@ -383,52 +361,10 @@ def _surrogate_replicate(shared, seed: int) -> float:
 
 # ---------------------------------------------------------------------------
 # Multiplier bootstrap (FR-10, closing round) — see the module docstring for
-# the derivation. Duplicated from :mod:`pmcprg.diagnostics.radial_symmetry`
-# rather than imported, in the same self-contained-module spirit as
-# ``_empirical_copula_at`` above; only the query points fed to
-# ``_multiplier_kernel`` differ (transpose ``(v, u)`` here vs. reflection
-# ``(1-u, 1-v)`` there).
+# the derivation. Shared with :mod:`pmcprg.diagnostics.radial_symmetry`
+# (:mod:`pmcprg.diagnostics._empirical`); only the query points differ
+# (transpose ``(v, u)`` here vs. reflection ``(1-u, 1-v)`` there).
 # ---------------------------------------------------------------------------
-
-def _empirical_copula_partials(
-    u: np.ndarray, v: np.ndarray, uq: np.ndarray, vq: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Plug-in estimates of ``∂C_n/∂u`` and ``∂C_n/∂v`` at ``(uq, vq)``.
-
-    Identical construction to
-    :func:`pmcprg.diagnostics.radial_symmetry._empirical_copula_partials`:
-    central finite difference, bandwidth ``h = min(0.5, n^{-1/2})``, one-sided
-    near the boundary by clipping and dividing by the actual step.
-    """
-    n = u.size
-    h = min(0.5, 1.0 / math.sqrt(n))
-    u_hi, u_lo = np.minimum(uq + h, 1.0), np.maximum(uq - h, 0.0)
-    v_hi, v_lo = np.minimum(vq + h, 1.0), np.maximum(vq - h, 0.0)
-    dC_du = (_empirical_copula_at(u_hi, vq, u, v)
-             - _empirical_copula_at(u_lo, vq, u, v)) / (u_hi - u_lo)
-    dC_dv = (_empirical_copula_at(uq, v_hi, u, v)
-             - _empirical_copula_at(uq, v_lo, u, v)) / (v_hi - v_lo)
-    return dC_du, dC_dv
-
-
-def _multiplier_kernel(
-    u: np.ndarray, v: np.ndarray, uq: np.ndarray, vq: np.ndarray,
-) -> np.ndarray:
-    """``K`` such that ``α_n^ξ(uq, vq) = K @ ξ / √n`` (module docstring).
-
-    Returns an ``(m, n)`` matrix, ``m = uq.size``. Identical formula to
-    :func:`pmcprg.diagnostics.radial_symmetry._multiplier_kernel`.
-    """
-    Cn_q = _empirical_copula_at(uq, vq, u, v)                     # (m,)
-    dC_du, dC_dv = _empirical_copula_partials(u, v, uq, vq)       # (m,)
-    le_u = (u[None, :] <= uq[:, None]).astype(float)              # (m, n)
-    le_v = (v[None, :] <= vq[:, None]).astype(float)              # (m, n)
-    indicator = le_u * le_v
-    K = (indicator - Cn_q[:, None]
-         - dC_du[:, None] * (le_u - uq[:, None])
-         - dC_dv[:, None] * (le_v - vq[:, None]))
-    return K
-
 
 def _multiplier_bootstrap_draws(
     u: np.ndarray, v: np.ndarray, *, B: int, seed: int, multiplier: str,
@@ -443,16 +379,9 @@ def _multiplier_bootstrap_draws(
     ``block_length > 1`` makes the ``ξ`` serially dependent (FR-5); the kernel
     ``K`` and the query points are untouched.
     """
-    n = u.size
-    uq = np.concatenate([u, v])
-    vq = np.concatenate([v, u])
-    K = _multiplier_kernel(u, v, uq, vq)               # (2n, n)
-    rng = np.random.default_rng(seed)
-    xi = draw_multipliers(n, B, rng, multiplier,
-                          block_length=block_length, kernel=block_kernel)  # (n, B)
-    alpha = (K @ xi) / math.sqrt(n)                    # (2n, B)
-    diff = alpha[:n, :] - alpha[n:, :]                 # (n, B): √n D_n^ξ(û_i, v̂_i)
-    return np.mean(diff ** 2, axis=0)                  # (B,): T_n^ξ
+    return _paired_multiplier_draws(
+        u, v, np.concatenate([u, v]), np.concatenate([v, u]), B=B, seed=seed,
+        multiplier=multiplier, block_length=block_length, block_kernel=block_kernel)
 
 
 def exchangeability_test(
@@ -543,6 +472,7 @@ def exchangeability_test(
     y = np.asarray(y, dtype=float)
     if x.shape != y.shape or x.ndim != 1:
         raise ValueError(f"x and y must be 1-D and same-shaped; got {x.shape} vs {y.shape}.")
+    _check_finite("exchangeability_test", x, y)
     n = x.size
 
     if n < MIN_N:

@@ -118,7 +118,7 @@ with ``ξ_1, …, ξ_n`` i.i.d., mean 0, variance 1 (independent of the data,
 resampled fresh per replicate — standard normal by default, ``±1``
 Rademacher optionally), and ``Ċ_1, Ċ_2`` the partial derivatives of ``C_n``
 in each argument, estimated by a central finite difference with a one-sided
-correction at the boundary (:func:`_empirical_copula_partials`; bandwidth
+correction at the boundary (:func:`pmcprg.diagnostics._empirical._empirical_copula_partials`; bandwidth
 ``h = min(0.5, n^{-1/2})``, the same order Rémillard & Scaillet and
 Kojadinovic & Yan use for this plug-in). One bootstrap replicate is
 
@@ -192,20 +192,24 @@ References
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import kendalltau, rankdata
+from scipy.stats import kendalltau
 
 from pmcprg._parallel import map_replicates, resolve_n_jobs
+from pmcprg.diagnostics._empirical import (
+    _check_finite,
+    _empirical_copula_at,
+    _fit_gaussian_surrogate,
+    _paired_multiplier_draws,
+    _pseudo_obs,
+)
 from pmcprg.diagnostics.dependent_multiplier import (
     MULTIPLIER_KERNELS,
     MULTIPLIER_LAWS,
-    draw_multipliers,
     resolve_block_length,
 )
-from pmcprg.numerics import EPS_MINUS_ONE, ONE_MINUS_EPS
 
 logger = logging.getLogger(__name__)
 
@@ -273,23 +277,6 @@ class RadialSymmetryResult:
     block_length: int = 1
 
 
-def _pseudo_obs(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = len(x)
-    u = rankdata(x, method="average") / (n + 1)
-    v = rankdata(y, method="average") / (n + 1)
-    return u, v
-
-
-def _empirical_copula_at(u_query: np.ndarray, v_query: np.ndarray,
-                          u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """``C_n(u_query_k, v_query_k)`` for every query point, vectorised as an
-    ``(m, n)`` boolean matrix — see :func:`pmcprg.diagnostics.mks._mecdf_batch`
-    for the same pattern, one dimension specialised to ``d = 2``."""
-    le_u = u[None, :] <= u_query[:, None]
-    le_v = v[None, :] <= v_query[:, None]
-    return (le_u & le_v).mean(axis=1)
-
-
 def radial_symmetry_statistic(u: np.ndarray, v: np.ndarray) -> float:
     """``T_n`` of the module docstring, from pseudo-observations already in [0, 1].
 
@@ -310,12 +297,6 @@ def radial_symmetry_statistic(u: np.ndarray, v: np.ndarray) -> float:
     return float(n * np.mean(diff ** 2))
 
 
-def _fit_gaussian_surrogate(tau_hat: float):
-    from pmcprg.copulas import CopulaGaussian
-    tau = max(EPS_MINUS_ONE, min(ONE_MINUS_EPS, float(tau_hat)))
-    return CopulaGaussian(tau_k=tau)
-
-
 def _surrogate_replicate(shared, seed: int) -> float:
     """``T_n^(b)`` of one Gaussian-surrogate replicate — top-level so a worker
     process can unpickle it (``n_jobs``, audit FR-14)."""
@@ -327,54 +308,9 @@ def _surrogate_replicate(shared, seed: int) -> float:
 
 # ---------------------------------------------------------------------------
 # Multiplier bootstrap (FR-10 round 2) — see the module docstring for the
-# derivation. Everything below operates on pseudo-observations already in
-# (0, 1); ``u, v`` is always the observed sample the linearisation is built
-# from, ``uq, vq`` the (possibly different) points it is evaluated at.
+# derivation. The kernel ``K`` and the partials live in
+# :mod:`pmcprg.diagnostics._empirical`, shared with exchangeability.
 # ---------------------------------------------------------------------------
-
-def _empirical_copula_partials(
-    u: np.ndarray, v: np.ndarray, uq: np.ndarray, vq: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Plug-in estimates of ``∂C_n/∂u`` and ``∂C_n/∂v`` at ``(uq, vq)``.
-
-    Central finite difference with bandwidth ``h = min(0.5, n^{-1/2})``
-    (Rémillard & Scaillet 2009; Kojadinovic & Yan 2011 use the same order for
-    this plug-in), one-sided within ``h`` of the boundary by construction:
-    clipping the shifted argument to ``[0, 1]`` and dividing by the *actual*
-    (possibly shrunk) step reduces to a one-sided difference there without a
-    separate branch, exactly the trick :mod:`pmcprg.copulas._stderr` uses for
-    its own central differences near a boundary.
-    """
-    n = u.size
-    h = min(0.5, 1.0 / math.sqrt(n))
-    u_hi, u_lo = np.minimum(uq + h, 1.0), np.maximum(uq - h, 0.0)
-    v_hi, v_lo = np.minimum(vq + h, 1.0), np.maximum(vq - h, 0.0)
-    dC_du = (_empirical_copula_at(u_hi, vq, u, v)
-             - _empirical_copula_at(u_lo, vq, u, v)) / (u_hi - u_lo)
-    dC_dv = (_empirical_copula_at(uq, v_hi, u, v)
-             - _empirical_copula_at(uq, v_lo, u, v)) / (v_hi - v_lo)
-    return dC_du, dC_dv
-
-
-def _multiplier_kernel(
-    u: np.ndarray, v: np.ndarray, uq: np.ndarray, vq: np.ndarray,
-) -> np.ndarray:
-    """``K`` such that ``α_n^ξ(uq, vq) = K @ ξ / √n`` (module docstring).
-
-    Returns an ``(m, n)`` matrix, ``m = uq.size``. Built once per observed
-    sample; every bootstrap replicate then only needs a fresh ``ξ`` and one
-    matrix–vector product.
-    """
-    Cn_q = _empirical_copula_at(uq, vq, u, v)                     # (m,)
-    dC_du, dC_dv = _empirical_copula_partials(u, v, uq, vq)       # (m,)
-    le_u = (u[None, :] <= uq[:, None]).astype(float)              # (m, n)
-    le_v = (v[None, :] <= vq[:, None]).astype(float)              # (m, n)
-    indicator = le_u * le_v
-    K = (indicator - Cn_q[:, None]
-         - dC_du[:, None] * (le_u - uq[:, None])
-         - dC_dv[:, None] * (le_v - vq[:, None]))
-    return K
-
 
 def _multiplier_bootstrap_draws(
     u: np.ndarray, v: np.ndarray, *, B: int, seed: int, multiplier: str,
@@ -382,6 +318,7 @@ def _multiplier_bootstrap_draws(
 ) -> np.ndarray:
     """``T_n^ξ`` for ``B`` multiplier replicates, vectorised over all of them at once.
 
+    Query points are the observed pairs and their reflection ``(1-u_i, 1-v_i)``.
     Cost: one ``(2n × n)`` kernel built once (``O(n²)``, the same order as the
     observed statistic itself), then one ``(2n × n) @ (n × B)`` matrix
     product for all ``B`` replicates together — no resampling, no rank
@@ -391,16 +328,9 @@ def _multiplier_bootstrap_draws(
     ``block_length > 1`` makes the ``ξ`` serially dependent (FR-5); everything
     else, including the kernel ``K``, is untouched.
     """
-    n = u.size
-    uq = np.concatenate([u, 1.0 - u])
-    vq = np.concatenate([v, 1.0 - v])
-    K = _multiplier_kernel(u, v, uq, vq)               # (2n, n)
-    rng = np.random.default_rng(seed)
-    xi = draw_multipliers(n, B, rng, multiplier,
-                          block_length=block_length, kernel=block_kernel)  # (n, B)
-    alpha = (K @ xi) / math.sqrt(n)                    # (2n, B)
-    diff = alpha[:n, :] - alpha[n:, :]                 # (n, B): √n D_n^ξ(û_i, v̂_i)
-    return np.mean(diff ** 2, axis=0)                  # (B,): T_n^ξ
+    return _paired_multiplier_draws(
+        u, v, np.concatenate([u, 1.0 - u]), np.concatenate([v, 1.0 - v]), B=B, seed=seed,
+        multiplier=multiplier, block_length=block_length, block_kernel=block_kernel)
 
 
 def radial_symmetry_test(
@@ -494,6 +424,7 @@ def radial_symmetry_test(
     y = np.asarray(y, dtype=float)
     if x.shape != y.shape or x.ndim != 1:
         raise ValueError(f"x and y must be 1-D and same-shaped; got {x.shape} vs {y.shape}.")
+    _check_finite("radial_symmetry_test", x, y)
     n = x.size
 
     if n < MIN_N:

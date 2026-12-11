@@ -219,35 +219,6 @@ class CopulaClayton(CopulaVirt):
         """Clayton copula: λ_L = 2^{−1/θ}, λ_U = 0."""
         return 2.0 ** (-1.0 / self.theta), 0.0
 
-    def majorant(self, u_left: float) -> float:
-        """Closed-form maximum of c(u, v) over v.
-
-        Derivation
-        ----------
-        With ``c(u,v) = (1+θ) (uv)^{-1-θ} (u^{-θ}+v^{-θ}-1)^{-1/θ-2}``,
-        setting ∂/∂v log c = 0 gives the critical value
-
-            v*^{-θ} = (1+θ)/θ · (u^{-θ} − 1),
-
-        i.e. ``log v* = −[log((1+θ)/θ) + log expm1(x)]/θ`` with ``x = −θ log u``,
-        evaluated without forming u^{−θ}. If v* ≥ 1 the interior critical point
-        does not exist and the max occurs at a boundary; the density is also
-        evaluated at both boundaries ``v = EPS`` and ``v = 1 − EPS`` and the
-        largest of the candidates is returned.
-        """
-        u = minmaxEPS(u_left)
-        th = self.theta
-        x = -th * np.log(u)
-        with np.errstate(divide='ignore'):
-            log_v_star = -(np.log1p(1.0 / th) + x + np.log(-np.expm1(-x))) / th
-        if log_v_star < 0.0:
-            f_star = self.pdf([u, minmaxEPS(float(np.exp(log_v_star)))])
-        else:
-            f_star = 0.0
-        f_lo = self.pdf([u, EPS])
-        f_hi = self.pdf([u, ONE_MINUS_EPS])
-        return float(max(f_star, f_lo, f_hi))
-
 
 if __name__ == '__main__':
     from pathlib import Path

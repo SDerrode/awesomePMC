@@ -38,6 +38,7 @@ from __future__ import annotations
 import itertools
 import logging
 import multiprocessing
+import os
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -396,7 +397,7 @@ def run_multistart(single_run, model, cfg, *, label: str, worker=None):
         return single_run(model, "", 0)
 
     jitter  = float(cfg["multistart_jitter"])
-    workers = min(max(1, int(cfg["multistart_workers"])), n_starts)
+    workers = min(max(1, int(cfg["multistart_workers"])), n_starts, os.cpu_count() or 1)
     if in_worker():
         # Already inside a resampling worker (FR-14, pmcprg._parallel): no
         # nested pool. The result is the same — the parallel multistart

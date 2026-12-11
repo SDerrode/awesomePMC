@@ -33,13 +33,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: Pathspecs removed from the public tree (git glob pathspecs, repository root).
+#: Pathspecs removed from the public tree (git glob pathspecs, case-insensitive):
+#: AUDIT* files at any depth, any note/ or notes/ directory, and docs/ at the root
+#: (the author's manuscripts: gitignored, but dropped even if force-added).
 PRIVATE_PATHSPECS = [
-    ":(glob)AUDIT*.md",
-    ":(glob)note/**",
+    ":(glob,icase)**/audit*",
+    ":(glob,icase)**/note/**",
+    ":(glob,icase)**/notes/**",
+    ":(glob,icase)docs/**",
 ]
-PRIVATE_PATTERN = re.compile(r"^(AUDIT[^/]*\.md|note/)")
+#: Leak check, written independently of the pathspecs so that it catches what they miss.
+PRIVATE_PATTERN = re.compile(r"(^|/)audit[^/]*$|(^|/)notes?/|^docs/", re.IGNORECASE)
 MENTION_PATTERN = re.compile(r"AUDIT[A-Z_]*\.md|(?<![A-Za-z0-9_/])note/")
+#: Public files whose mentions of private paths are legitimate, with their known count:
+#: they are reported again only if the count grows.
+KNOWN_MENTIONS = {
+    ".gitignore": 7,
+    "CHANGELOG.md": 4,
+    "CONTRIBUTING.md": 2,
+    "apidoc/state-labelling.md": 1,
+    "pmcprg/diagnostics/radial_symmetry.py": 1,
+    "pmcprg/tests/test_publish_github.py": 3,
+    "scripts/publish_github.py": 3,
+}
 TEXT_SUFFIXES = {".md", ".py", ".toml", ".cff", ".tex", ".yml", ".yaml", ".txt", ".cfg", ".ipynb", ""}
 
 
@@ -63,6 +79,10 @@ def public_tree(source: str) -> str:
         return git("write-tree", env=env)
 
 
+def is_private(path: str) -> bool:
+    return PRIVATE_PATTERN.search(path) is not None
+
+
 def tree_files(tree: str) -> list[str]:
     return [p for p in git("ls-tree", "-r", "--name-only", "-z", tree).split("\0") if p]
 
@@ -78,7 +98,7 @@ def main() -> int:
     source = git("rev-parse", "--verify", f"{args.source}^{{commit}}")
     tree = public_tree(source)
     files = tree_files(tree)
-    leaked = [f for f in files if PRIVATE_PATTERN.match(f)]
+    leaked = [f for f in files if is_private(f)]
     if leaked:
         print("refusing: private paths remain in the public tree:", *leaked, sep="\n  ", file=sys.stderr)
         return 2
@@ -90,7 +110,7 @@ def main() -> int:
             continue
         blob = git("show", f"{tree}:{f}")
         n = len(MENTION_PATTERN.findall(blob))
-        if n:
+        if n > KNOWN_MENTIONS.get(f, 0):
             mentions.append((f, n))
 
     parent = git("rev-parse", args.ref) if ref_exists(args.ref) else None

@@ -287,9 +287,14 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import rankdata
 
 from pmcprg._parallel import map_replicates, resolve_n_jobs
+from pmcprg.diagnostics._empirical import (
+    _check_finite,
+    _empirical_copula_at,
+    _kernel_times,
+    _pseudo_obs,
+)
 from pmcprg.diagnostics.dependent_multiplier import (
     MULTIPLIER_KERNELS,
     MULTIPLIER_LAWS,
@@ -366,28 +371,6 @@ class RosenblattGoFResult:
     block_length: int = 1
 
 
-def _pseudo_obs(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = len(x)
-    u = rankdata(x, method="average") / (n + 1)
-    v = rankdata(y, method="average") / (n + 1)
-    return u, v
-
-
-def _empirical_cdf_at(u_query: np.ndarray, v_query: np.ndarray,
-                       u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """Empirical bivariate CDF of ``(u, v)`` at every query point.
-
-    Same ``(m, n)``-boolean-matrix pattern as
-    :func:`pmcprg.diagnostics.radial_symmetry._empirical_copula_at` and
-    :func:`pmcprg.diagnostics.mks._mecdf_batch` (d = 2 case), duplicated
-    rather than imported so this module stays self-contained and does not
-    reach into another diagnostic's private helpers.
-    """
-    le_u = u[None, :] <= u_query[:, None]
-    le_v = v[None, :] <= v_query[:, None]
-    return (le_u & le_v).mean(axis=1)
-
-
 def rosenblatt_transform(u: np.ndarray, v: np.ndarray, copula) -> tuple[np.ndarray, np.ndarray]:
     """Rosenblatt transform ``(Û, V̂) = (û, h(v̂|û))`` of pseudo-observations.
 
@@ -427,7 +410,7 @@ def rosenblatt_statistic(U: np.ndarray, V: np.ndarray) -> float:
     n = U.size
     if n < MIN_N:
         return float("nan")
-    Gn = _empirical_cdf_at(U, V, U, V)
+    Gn = _empirical_copula_at(U, V, U, V)
     diff = Gn - U * V
     return float(n * np.mean(diff ** 2))
 
@@ -463,22 +446,25 @@ def _multiplier_bootstrap_draws(
     """``S_n^ξ`` for ``B`` multiplier replicates, vectorised over all of them at once.
 
     ``β_n^ξ(U_i, V_i) = n^{-1/2} Σ_k ξ_k [1{U_k ≤ U_i, V_k ≤ V_i} − Ĝ_n(U_i, V_i)]``
-    (module docstring); one ``(n × n)`` kernel built once from the observed
-    transformed sample, then one ``(n × n) @ (n × B)`` matrix product for all
-    ``B`` replicates together — no resampling, no refit.
+    (module docstring); one ``(n × n) @ (n × B)`` matrix product for all
+    ``B`` replicates together, the ``(n × n)`` kernel built block by block
+    from the observed transformed sample — no resampling, no refit.
 
     ``block_length > 1`` makes the ``ξ`` serially dependent (FR-5); ``Ĝ_n``
     and the kernel are untouched.
     """
     n = U.size
-    Gn = _empirical_cdf_at(U, V, U, V)                          # (n,)
-    le_u = (U[None, :] <= U[:, None]).astype(float)             # (n, n)
-    le_v = (V[None, :] <= V[:, None]).astype(float)             # (n, n)
-    K = (le_u * le_v) - Gn[:, None]                             # (n, n)
+    Gn = _empirical_copula_at(U, V, U, V)                          # (n,)
+
+    def kernel_rows(sl):                                        # (block, n)
+        le_u = (U[None, :] <= U[sl, None]).astype(float)
+        le_v = (V[None, :] <= V[sl, None]).astype(float)
+        return (le_u * le_v) - Gn[sl, None]
+
     rng = np.random.default_rng(seed)
     xi = draw_multipliers(n, B, rng, multiplier,
                           block_length=block_length, kernel=block_kernel)   # (n, B)
-    beta = (K @ xi) / math.sqrt(n)                              # (n, B)
+    beta = _kernel_times(kernel_rows, n, xi) / math.sqrt(n)     # (n, B)
     return np.mean(beta ** 2, axis=0)                           # (B,): S_n^ξ
 
 
@@ -588,6 +574,7 @@ def rosenblatt_gof_test(
     y = np.asarray(y, dtype=float)
     if x.shape != y.shape or x.ndim != 1:
         raise ValueError(f"x and y must be 1-D and same-shaped; got {x.shape} vs {y.shape}.")
+    _check_finite("rosenblatt_gof_test", x, y)
     n = x.size
 
     if n < MIN_N:

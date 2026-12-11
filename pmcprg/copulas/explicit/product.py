@@ -69,9 +69,6 @@ class CopulaProduct(CopulaVirt):
         """h(v|u) = v  (independent margins)."""
         return float(minmaxEPS(v))
 
-    def majorant(self, u_left: float) -> float:
-        return 1.0
-
     def tail_dependence(self) -> tuple[float, float]:
         return 0.0, 0.0
 

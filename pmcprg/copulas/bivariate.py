@@ -13,28 +13,12 @@ from matplotlib import gridspec
 
 from pmcprg.numerics import minmaxEPS, EPS, ONE_MINUS_EPS
 from pmcprg.plot_style import with_package_style
-# Re-export for backward compatibility — was raised by the AR sampler that
-# is now superseded by Rosenblatt inversion. Kept so existing user code
-# that imports it from ``pmcprg.copulas.bivariate`` still works.
-from pmcprg.exceptions import SamplingConvergenceError       # noqa: F401
 from pmcprg.copulas._bivariate_fit import (   # noqa: F401  (re-export for public API)
     BivariateBootstrapCI,
     BivariateFitResult,
 )
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Module-level configuration
-# ---------------------------------------------------------------------------
-#: Historical cap on the number of acceptance-rejection iterations when
-#: sampling a conditional law via the majorant method. **No longer used**:
-#: :meth:`BivariateLaw.sample_conditional` draws by Rosenblatt inversion
-#: (``inv_h_array``), so nothing in the package reads this constant and
-#: :class:`pmcprg.exceptions.SamplingConvergenceError` is never raised. Both
-#: are kept exported for backward compatibility — do not bump the number to
-#: match the registry, there is no acceptance-rejection loop left to cap.
-MAX_AR_ITER = 80_000
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +188,7 @@ class BivariateLaw:
         u2 = minmaxEPS(rm["dist"].cdf(xy[1], *rm["params"]))
         lf1 = float(lm["dist"].logpdf(xy[0], *lm["params"]))
         lf2 = float(rm["dist"].logpdf(xy[1], *rm["params"]))
-        lc = np.log(max(float(self.copula.pdf(np.array([u1, u2]))), EPS))
+        lc = float(self.copula.logpdf_array(np.array([[u1, u2]]))[0])
         return float(lf1 + lf2 + lc)
 
     def pdf(self, xy) -> float:
@@ -277,7 +261,7 @@ class BivariateLaw:
         """
         u_obs, u_cond, lf = self._copula_uvs(y_cond, y_obs, which)
         cop = self._conditioning_copula(which)
-        lc = np.log(max(float(cop.pdf(np.array([u_obs, u_cond]))), EPS))
+        lc = float(cop.logpdf_array(np.array([[u_obs, u_cond]]))[0])
         return float(lf + lc)
 
     def conditional_pdf(

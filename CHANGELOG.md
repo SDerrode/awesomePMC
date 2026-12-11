@@ -30,6 +30,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests: `pmcprg/tests/test_audit_2026_12.py` (9 cases, each failing before
   the fix). Full suite: 8 548 passed; the bit-identical references hold.
 
+### Fixed — the rest of the 2026-12 audit (findings 4-20)
+
+- **Untrusted settings are bounded:** `gap_nodes` ≤ 4096 (memory grows as
+  its square), `n_starts` ≤ 1000, `max_iter` ≤ 100 000, `missing_draws`
+  ≤ 10 000; multistart workers are capped at `os.cpu_count()`.
+- **Statistical tests:** exchangeability, radial-symmetry and Rosenblatt
+  tests refuse NaN/inf (one NaN gave p = 1); their multiplier bootstraps are
+  computed in row blocks (1.5 GB → 0.1 GB at n = 4000, results
+  bit-identical); the MKS statistic includes the left limit (in 1-D it now
+  equals the Kolmogorov–Smirnov D); `BivariateLaw` log-densities have no
+  −36-nat floor; `BivariateFitResult.gof_test` p-value is (1 + #)/(B + 1) and
+  no longer reseeds the user's law; DPD fits warn when the integral error
+  exceeds 1 %.
+- **Posterior sampling:** a backward step whose weights underflow now uses
+  log weights instead of dropping the conditioning on the next state
+  (`sample_posterior`, impute, ICE with missing data).
+- **Long gaps:** a pass reuses the propagation once it reaches an exact fixed
+  point (classify through a 2 000-row gap: 13.2 s → 6.6 s, bit-identical).
+- **Inputs:** a d = 1 series given as an (N, 1) column is accepted;
+  `error_rate` refuses negative labels; `forward(W=…)` computes `f_pdf`.
+- **Models:** `from_dict` no longer gives a fake `memory` path, `save()`
+  without a path refuses on an in-memory model, `with_missingness` no longer
+  targets the source TOML. `USES_COPULA`, `MARKOV_PRIOR` and
+  `PER_CLASS_MARGIN` are deprecated.
+- **CLI:** `estimate --out` creates its folder before the fit; `simulate`
+  writes `Y0..Yd-1` for multivariate models without truncating the output
+  first, and `classify` reads that format; the CSV reader refuses inf and
+  names an empty label cell.
+- **GUI:** the prior table keeps full precision (4e-7 was saved as 0).
+- **Tooling:** the public-export filter is case-insensitive and recursive,
+  with an independent leak check; the missing-data benchmark survives a
+  failed replicate and replaces `runs.csv` atomically.
+- **Removed:** the acceptance–rejection leftovers (`majorant`,
+  `MAX_AR_ITER`), duplicated diagnostic and missing-row helpers, the
+  finished `scripts/rename_to_awesomepmc.py`, and the unread
+  `run_metadata.tex` tables.
+- Full suite: 8 533 passed; no reference value changed.
+
 ---
 
 ## [1.7.1] - 2026-12-03

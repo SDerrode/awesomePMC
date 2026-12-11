@@ -99,6 +99,7 @@ doi:10.1016/j.csda.2013.01.027.
 import copy
 import logging
 import tomllib
+import warnings
 from enum import Enum, unique
 from pathlib import Path
 
@@ -170,11 +171,19 @@ class Variant(Enum):
         return not self.allows_pair_margins
 
 
-# Backward-compatible aliases — kept so external code that imports these sets
-# still works. New code should use the Variant.* properties above.
-USES_COPULA      = {v for v in Variant if v.uses_copula}
-MARKOV_PRIOR     = {v for v in Variant if v.has_markov_prior}
-PER_CLASS_MARGIN = {v for v in Variant if v.per_class_margin}
+# Deprecated aliases — still served (with a DeprecationWarning) so external code
+# that imports these sets keeps working. Use the Variant.* properties above.
+_DEPRECATED_SETS = {"USES_COPULA": "uses_copula", "MARKOV_PRIOR": "has_markov_prior",
+                    "PER_CLASS_MARGIN": "per_class_margin"}
+
+
+def __getattr__(name: str):
+    if name in _DEPRECATED_SETS:
+        prop = _DEPRECATED_SETS[name]
+        warnings.warn(f"{name} is deprecated; use Variant.{prop}.", DeprecationWarning,
+                      stacklevel=2)
+        return {v for v in Variant if getattr(v, prop)}
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 #: Values of :attr:`PMCModel.margin_structure` (and of ``[model].margin_structure``).
 MARGIN_STRUCTURES = ("state", "pair")
@@ -529,14 +538,15 @@ class PMCModel:
         self._parse(raw)
 
     @classmethod
-    def from_dict(cls, raw: dict, path: str | Path = "memory") -> "PMCModel":
+    def from_dict(cls, raw: dict, path: str | Path | None = None) -> "PMCModel":
         """Build a ``PMCModel`` directly from a dict (useful for unit tests).
 
         The dict is deep-copied so subsequent mutations of either ``raw`` or
-        ``model._raw`` do not affect the other.
+        ``model._raw`` do not affect the other. Without ``path`` the model has
+        no file of its own, and :meth:`save` needs an explicit path.
         """
         obj = object.__new__(cls)
-        obj._path = Path(path)
+        obj._path = Path(path) if path is not None else None
         obj._raw  = copy.deepcopy(raw)
         obj._parse(obj._raw)
         return obj
@@ -1061,8 +1071,8 @@ class PMCModel:
         return self._pi.copy()
 
     @property
-    def path(self) -> Path:
-        """Path the model was loaded from (or 'memory' if built via from_dict)."""
+    def path(self) -> Path | None:
+        """Path the model was loaded from (``None`` if built in memory)."""
         return self._path
 
     @property
@@ -1093,7 +1103,8 @@ class PMCModel:
         ``[missingness]`` table (dict), validated against K. The copy is built
         like the estimators' iterates — ``from_dict`` on a deep copy of
         ``raw`` with the ``[missingness]`` table replaced (or removed) — so
-        every other parameter is unchanged and ``self`` is not modified.
+        every other parameter is unchanged and ``self`` is not modified. The
+        copy has no file of its own: :meth:`save` needs an explicit path.
         """
         mech = as_missingness(missingness, self.K)
         raw = self.raw
@@ -1101,7 +1112,7 @@ class PMCModel:
             raw.pop("missingness", None)
         else:
             raw["missingness"] = mech.to_table()
-        return PMCModel.from_dict(raw, path=self._path)
+        return PMCModel.from_dict(raw)
 
     def ice_config(self) -> dict:
         """Return the ``[ice]`` TOML section as a dict (empty if absent)."""
@@ -1304,7 +1315,15 @@ class PMCModel:
     # ------------------------------------------------------------------
 
     def save(self, path: str | Path | None = None) -> Path:
-        """Write the model back to a TOML file.  Returns the path written."""
+        """Write the model to a TOML file.  Returns the path written.
+
+        Without ``path``, writes back to the file the model was loaded from;
+        a model built in memory (``from_dict``, ``with_missingness``, an
+        estimator's result) has none and raises ``ValueError``.
+        """
+        if path is None and self._path is None:
+            raise ValueError(f"model {self.name!r} has no file of its own; "
+                             "pass a path: model.save('fitted.toml').")
         out = Path(path) if path is not None else self._path
         out.write_bytes(tomli_w.dumps(self._raw).encode("utf-8"))
         logger.info("PMCModel saved to %s", out)

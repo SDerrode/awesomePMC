@@ -115,11 +115,6 @@ def test_clayton_strong_dependence_has_no_overflow(cls):
     assert np.all(np.isfinite(h)) and np.all((h >= 0.0) & (h <= 1.0))
     v = cop.inv_h_array(np.full(len(edge), 0.3), edge)
     assert np.all(np.isfinite(v))
-    if cls is CopulaClayton:
-        for a in edge:
-            m = cop.majorant(a)
-            assert math.isfinite(m)
-            assert m >= max(cop.pdf([a, b]) for b in np.linspace(0.01, 0.99, 50))
 
 
 # --------------------------------------------------------------------------

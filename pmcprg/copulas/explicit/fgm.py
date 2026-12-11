@@ -80,8 +80,6 @@ class CopulaFGM(CopulaVirt):
     C(u,v) = u·v·[1 + θ(1−u)(1−v)],  θ = 9/2 · τ_K.
     c(u,v) = 1 + θ(1−2u)(1−2v).
     τ_K ∈ [−2/9, 2/9].
-
-    Analytical majorant:  M(u_L) = 1 + |θ| · |1 − 2·u_L|
     """
 
     def __init__(self, **kwargs):
@@ -129,10 +127,6 @@ class CopulaFGM(CopulaVirt):
         result = v * (1.0 + self.theta * (1.0 - v) * (1.0 - 2.0*u))
         return float(np.clip(result, 0.0, 1.0))
 
-    def majorant(self, u_left: float) -> float:
-        """Analytical majorant (verified)."""
-        return 1.0 + abs(self.theta * (1.0 - 2.0 * u_left))
-
     def tail_dependence(self) -> tuple[float, float]:
         """FGM has zero tail dependence at both extremes."""
         return 0.0, 0.0
@@ -148,7 +142,6 @@ if __name__ == '__main__':
     print(f'pdf(0.3, 0.7) = {cop.pdf([0.3, 0.7]):.6f}')
     print(f'cdf(0.3, 0.7) = {cop.cdf([0.3, 0.7]):.6f}')
     print(f'h(0.7 | 0.3)  = {cop.conditional_cdf(0.7, 0.3):.6f}')
-    print(f'majorant(0.5) = {cop.majorant(0.5):.6f}  [= 1 + |θ||1−2u|]')
     print('tail dep : λ_L = λ_U = 0  (τ_max = 2/9 ≈ 0.222)')
 
     plot_dir = Path('./data/Plots/Copulas')

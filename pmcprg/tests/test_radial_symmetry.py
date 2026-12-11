@@ -33,6 +33,18 @@ from pmcprg.diagnostics.radial_symmetry import (
 )
 
 
+def test_multiplier_bootstrap_memory_is_not_quadratic():
+    """audit 2026-12 #10: the (2n × n) float64 kernel was built whole
+    (3.65 GiB at n=6000); it is now applied in row blocks."""
+    import tracemalloc
+    x, y = CopulaClayton(tau_k=0.4).sample(2500, seed=1).T
+    tracemalloc.start()
+    radial_symmetry_test(x, y, B=20, bootstrap="multiplier")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 80 * 2**20, f"peak {peak / 2**20:.0f} MiB"
+
+
 def _stable_seed(*parts) -> int:
     """A seed derived from ``parts``, stable across interpreter runs.
 

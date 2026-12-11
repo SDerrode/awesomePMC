@@ -402,3 +402,48 @@ def test_usage_names_the_invoked_command(monkeypatch, argv0, prog):
 
     monkeypatch.setattr(sys, "argv", [argv0, "--help"])
     assert build_parser().format_usage().startswith(f"usage: {prog} ")
+
+
+# ---------------------------------------------------------------------------
+# Audit 2026-12
+# ---------------------------------------------------------------------------
+
+def test_cli_estimate_creates_the_out_directory(tmp_path: Path):
+    """#11: --out in a missing directory used to crash after the whole fit."""
+    sim_csv = tmp_path / "sim.csv"
+    out_toml = tmp_path / "new" / "dir" / "fit.toml"
+    _run("simulate", "-m", str(MODELS_DIR / "hmc_in_gauss_k2.toml"), "--N", "100",
+         "--seed", "0", "--out", str(sim_csv), cwd=tmp_path)
+    res = _run("estimate", "-m", str(MODELS_DIR / "hmc_in_gauss_k2.toml"), "-d", str(sim_csv),
+               "--out", str(out_toml), "--max-iter", "1", cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert out_toml.exists()
+
+
+def test_cli_simulate_then_classify_a_multivariate_model(tmp_path: Path):
+    """#12: d>1 used to crash on float(Y[n]) with --out already truncated."""
+    model = str(MODELS_DIR / "hmc_in_mvn_k2_d3.toml")
+    sim_csv = tmp_path / "sim.csv"
+    res = _run("simulate", "-m", model, "--N", "50", "--seed", "0", "--out", str(sim_csv),
+               cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    rows = list(csv.DictReader(sim_csv.open()))
+    assert len(rows) == 50 and list(rows[0]) == ["n", "X", "Y0", "Y1", "Y2"]
+    res = _run("classify", "-m", model, "-d", str(sim_csv), "--out", str(tmp_path / "c.csv"),
+               cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert "Error rate" in res.stdout
+
+
+@pytest.mark.parametrize("body, match", [
+    ("n,X,Y\n1,0,1.5\n2,1,inf\n", "Non-finite Y at row 3"),     # was silently missing
+    ("n,X,Y\n1,0,1.5\n2,,2.5\n", "X at row 3"),                  # was a raw int() ValueError
+])
+def test_cli_reader_rejects_inf_and_empty_ref_label(tmp_path: Path, body, match):
+    """#20: the CLI CSV reader names the bad cell with its CSVLoadError."""
+    from pmcprg.exceptions import CSVLoadError
+    from pmcprg.pmc.cli import _read_observations
+    path = tmp_path / "d.csv"
+    path.write_text(body)
+    with pytest.raises(CSVLoadError, match=match):
+        _read_observations(str(path), "X")

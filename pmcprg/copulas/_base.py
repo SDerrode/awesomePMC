@@ -481,22 +481,17 @@ class CopulaVirt:
 
         self._update_params()
 
-        # Grid for the numerical majorant (150 points on (0,1))
+        # Plotting-mesh size (N×N)
         self.N = 150
         self.ticks_nbr = 15
         self._init_grids()
 
     #: Attributes built by :meth:`_init_grids`: pure functions of ``N``, so
     #: left out of a pickle and rebuilt on load (see :meth:`__getstate__`).
-    _GRID_ATTRS = ("_x", "_y", "_x1", "_y1", "_x2", "_y2", "_z2")
+    _GRID_ATTRS = ("_x1", "_y1", "_x2", "_y2", "_z2")
 
     def _init_grids(self) -> None:
-        """The numerical-majorant grid and the plotting mesh, from ``self.N``."""
-        # Grid for the numerical majorant (N points on (0,1))
-        self._x = np.linspace(EPS, ONE_MINUS_EPS, self.N)
-        self._y = np.zeros(self.N)
-
-        # Grid for plotting (N×N)
+        """The plotting mesh, from ``self.N``."""
         self._x1 = np.linspace(EPS, ONE_MINUS_EPS, self.N)
         self._y1 = np.linspace(EPS, ONE_MINUS_EPS, self.N)
         self._x2, self._y2 = np.meshgrid(self._x1, self._y1)
@@ -859,54 +854,6 @@ class CopulaVirt:
                     float(np.clip(lam_U, 0.0, 1.0)))
         except NotImplementedError:
             return float('nan'), float('nan')
-
-    # ------------------------------------------------------------------
-    # Majorant  max_{v} c(u_left, v)  — overridden analytically when possible
-    # ------------------------------------------------------------------
-    def majorant(self, u_left: float) -> float:
-        """Compute ``max_v c(u_left, v)`` for the AR-rejection sampler.
-
-        Strategy (most-robust default):
-
-        1. Coarse grid search (150 points) to localise the peak.
-        2. Refinement via :func:`scipy.optimize.minimize_scalar` (Brent /
-           bounded) in a tight neighbourhood of the grid maximum.
-        3. **Safety multiplier ×1.02** to absorb residual numerical error.
-           Acceptance rate drops by ≤2 % but the AR sampler is guaranteed
-           unbiased.
-
-        Subclasses with closed-form maxima (FGM, CubSec, Product, Gaussian,
-        Clayton, …) override this method for ~10× speed-up and exact bounds.
-        """
-        from scipy.optimize import minimize_scalar
-        u = minmaxEPS(u_left)
-
-        # 1. Coarse grid search
-        for i, v in enumerate(self._x):
-            self._y[i] = self.pdf([u, v])
-        idx_grid_max = int(np.argmax(self._y))
-        v_grid_max   = self._x[idx_grid_max]
-        f_grid_max   = self._y[idx_grid_max]
-
-        # 2. Refinement around the grid max — bracket of width ~2 grid spacings
-        spacing  = (ONE_MINUS_EPS - EPS) / max(self.N - 1, 1)
-        v_lo     = float(max(EPS,         v_grid_max - 2.0 * spacing))
-        v_hi     = float(min(ONE_MINUS_EPS, v_grid_max + 2.0 * spacing))
-        try:
-            res = minimize_scalar(
-                lambda v_: -self.pdf([u, float(v_)]),
-                bounds=(v_lo, v_hi),
-                method="bounded",
-                options={"xatol": 1e-7},
-            )
-            f_refined = self.pdf([u, float(res.x)])
-            f_max     = max(f_grid_max, f_refined)
-        except Exception:
-            f_max = f_grid_max   # grid is the safety net
-
-        # 3. Safety margin (constant 2 %) — guards against sub-grid peaks the
-        #    refinement window may have missed.
-        return float(f_max * 1.02)
 
     # ------------------------------------------------------------------
     # tau update

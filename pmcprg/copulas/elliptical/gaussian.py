@@ -289,25 +289,6 @@ class CopulaGaussian(CopulaVirt):
         return (-0.5 * (math.log1p(-r) + math.log1p(r))
                 - quad / (2.0 * self._one_minus_rho2))
 
-    def majorant(self, u_left: float) -> float:
-        """Closed-form maximum of c(u, v) over v.
-
-        Derivation
-        ----------
-        Let x = Φ⁻¹(u), y = Φ⁻¹(v), ρ = θ. Then
-            log c(u,v) = -½ log(1-ρ²) + (2ρxy - ρ²(x²+y²)) / (2(1-ρ²))
-        ∂/∂y log c = -(ρ²y - ρx) / (1-ρ²) = 0  ⟹  y* = x/ρ.
-        Plugging y* back into the exponent yields x²/2, so
-
-            max_v c(u, v) = (1 - ρ²)^{-1/2} · exp((Φ⁻¹(u))² / 2).
-
-        For ρ = 0 the copula PDF is identically 1, so the max is 1.
-        """
-        if abs(self.theta) < 1e-12:
-            return 1.0
-        x = float(_norm_quantile(minmaxEPS(u_left)))
-        return float(math.exp(0.5 * x * x) / math.sqrt(self._one_minus_rho2))
-
 
 if __name__ == '__main__':
     from pathlib import Path

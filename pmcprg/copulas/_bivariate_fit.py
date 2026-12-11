@@ -12,6 +12,7 @@ method to avoid the import cycle (``bivariate`` → ``_bivariate_fit`` →
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 from dataclasses import dataclass
@@ -160,9 +161,10 @@ class BivariateFitResult:
 
         stats = np.full(B, np.nan)
         log_every = max(B // 10, 1)
+        boot_law = copy.copy(self.bivariate)   # reseed a copy, not the user's law
         for b in range(B):
-            self.bivariate.set_seed(int(rng.integers(0, 2**31 - 1)))
-            sample = self.bivariate.sample(n=self.n_obs)
+            boot_law.set_seed(int(rng.integers(0, 2**31 - 1)))
+            sample = boot_law.sample(n=self.n_obs)
             try:
                 r_b = BivariateLaw.fit(
                     sample, cop_class, left_family, right_family, copula_method=method
@@ -175,7 +177,9 @@ class BivariateFitResult:
 
         valid = ~np.isnan(stats)
         n_valid = int(valid.sum())
-        p_value = float(np.mean(stats[valid] >= S_n)) if n_valid > 0 else float("nan")
+        # (1 + #)/(n_valid + 1), never 0 — as CopulaVirt.gof_test (K-7).
+        p_value = (float((1 + np.sum(stats[valid] >= S_n)) / (n_valid + 1))
+                   if n_valid > 0 else float("nan"))
         return GoFResult(
             statistic=S_n,
             p_value=p_value,

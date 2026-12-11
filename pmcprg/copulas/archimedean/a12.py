@@ -325,7 +325,7 @@ class CopulaA12(CopulaVirt):
         return (float(2.0 ** (-1.0 / self.theta)),
                 float(2.0 - 2.0 ** (1.0 / self.theta)))
 
-    # Numerical majorant and the public inv_h/inv_h_array (Brent on
+    # The public inv_h/inv_h_array (Brent on
     # conditional_cdf) are inherited from CopulaVirt, unchanged by the
     # kernel refactor; ``_k_inv_h`` serves the rotations only.
 

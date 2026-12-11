@@ -156,7 +156,7 @@ class _PriorTab(QWidget):
     def _write_cell(self, i: int, j: int, value: float):
         """Set a cell text without re-triggering the mirror callback."""
         item = self._table.item(i, j)
-        text = f"{value:.6f}"
+        text = repr(float(value))       # exact round trip through float(text)
         was_busy = self._mirror_busy
         self._mirror_busy = True
         try:
@@ -200,7 +200,7 @@ class _PriorTab(QWidget):
             self._table.setVerticalHeaderLabels(hdrs)
             for i in range(K):
                 for j in range(K):
-                    item = QTableWidgetItem(f"{data[i, j]:.6f}")
+                    item = QTableWidgetItem(repr(float(data[i, j])))
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     self._table.setItem(i, j, item)
             self._table.resizeColumnsToContents()
@@ -276,7 +276,7 @@ class _PriorTab(QWidget):
         try:
             for i in range(K):
                 for j in range(K):
-                    self._table.item(i, j).setText(f"{p[i, j]:.6f}")
+                    self._table.item(i, j).setText(repr(float(p[i, j])))
         finally:
             self._mirror_busy = False
         self._last_sym_report = (asym, was_renorm)

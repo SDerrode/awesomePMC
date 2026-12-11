@@ -55,6 +55,19 @@ def test_bad_right_margin_not_dist_raises():
         BivariateLaw(CopulaGaussian(tau_k=0.5), LEFT, (42, 1.0))
 
 
+def test_log_pdf_has_no_eps_floor():
+    """audit 2026-12 #8: log c was floored at log EPS = -36 nat (the RB-4
+    floor CopulaVirt dropped), so an outlier under tau=0.95 lost no fit."""
+    cop = CopulaGaussian(tau_k=0.95)
+    law = BivariateLaw(cop, (st.norm, 0.0, 1.0), (st.norm, 0.0, 1.0))
+    xy = (-2.5, 2.5)
+    lc = cop.logpdf_array(np.array([[st.norm.cdf(-2.5), st.norm.cdf(2.5)]]))[0]
+    assert lc < -100
+    assert law.log_pdf(xy) == pytest.approx(2 * st.norm.logpdf(2.5) + lc, rel=1e-12)
+    assert law.conditional_log_pdf(2.5, -2.5) == pytest.approx(st.norm.logpdf(2.5) + lc,
+                                                               rel=1e-12)
+
+
 def test_quantile_range_stored(law_gaussian):
     assert law_gaussian._quantile_range == (0.05, 0.95)
 
@@ -202,7 +215,7 @@ def test_sample_conditional_shape(law_gaussian):
 @pytest.mark.parametrize('which,y_obs', [('left', 0.5), ('right', 1.0)])
 def test_sample_conditional_via_law(law_gaussian, which, y_obs):
     # y_obs must be well inside the support of the conditioning margin
-    # (expon with y_right=0 → u≈0 → Gaussian copula majorant diverges)
+    # (expon with y_right=0 → u≈0 → Gaussian copula density diverges)
     cl = law_gaussian.conditional_law(y_obs, which=which)
     s  = cl.sample(5)
     assert s.shape == (5,)

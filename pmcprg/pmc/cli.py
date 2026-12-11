@@ -53,6 +53,7 @@ Missingness mechanism (P6, pmcprg.pmc.missingness)
 import argparse
 import csv
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -95,9 +96,10 @@ def _read_observations(
     Raises
     ------
     CSVLoadError
-        If the file is missing, empty, has no ``Y`` column, holds a
-        non-numeric ``Y`` cell (the row is named), or has no observed ``Y``
-        value at all.
+        If the file is missing, empty, has no ``Y`` (or ``Y0``, ``Y1``, …)
+        column, holds a non-numeric or infinite ``Y`` cell or a non-integer
+        ``ref_col`` cell (the row is named), or has no observed ``Y`` value
+        at all.
     """
     data_path = Path(data_path_str)
     if not data_path.exists():
@@ -110,24 +112,37 @@ def _read_observations(
 
     if not rows:
         raise CSVLoadError(f"{data_path} contains no rows.")
-    if "Y" not in rows[0]:
-        raise CSVLoadError("data CSV must contain a column named 'Y'.")
+    # 'Y' when scalar, 'Y0'…'Y{d-1}' when multivariate (what 'pmc simulate' writes).
+    cols = ["Y"] if "Y" in rows[0] else sorted(
+        (c for c in rows[0] if re.fullmatch(r"Y\d+", c or "")), key=lambda c: int(c[1:]))
+    if not cols:
+        raise CSVLoadError(
+            "data CSV must contain a column named 'Y' (or 'Y0', 'Y1', … when multivariate).")
 
     from pmcprg.missing.cells import parse_cell
 
-    values: list[float] = []
+    values: list[list[float]] = []
     for n, r in enumerate(rows):
-        try:
-            values.append(parse_cell(r["Y"]))
-        except (TypeError, ValueError):
-            raise CSVLoadError(
-                f"non-numeric Y at row {n + 2} (CSV line {n + 2}) of "
-                f"{data_path}: {r['Y']!r}"
-            ) from None
+        row_values = []
+        for c in cols:
+            try:
+                row_values.append(parse_cell(r[c]))
+            except (TypeError, ValueError):
+                raise CSVLoadError(
+                    f"non-numeric {c} at row {n + 2} (CSV line {n + 2}) of "
+                    f"{data_path}: {r[c]!r}"
+                ) from None
+            if np.isinf(row_values[-1]):
+                raise CSVLoadError(
+                    f"Non-finite {c} at row {n + 2} (CSV line {n + 2}) of {data_path}: "
+                    f"{r[c]!r}. Observations must be finite or missing (empty, NaN, NA)."
+                )
+        values.append(row_values)
     Y = np.array(values)
+    Y = Y[:, 0] if len(cols) == 1 else Y
 
     n_missing = int(np.isnan(Y).sum())
-    if n_missing == len(Y):
+    if n_missing == Y.size:
         raise CSVLoadError(
             f"{data_path}: every Y value is missing ({len(Y)} of {len(Y)} "
             f"rows empty, NaN or NA); at least one observed value is required."
@@ -135,13 +150,22 @@ def _read_observations(
     if n_missing:
         logger.warning(
             "%s: %d of %d Y values missing (%.1f %%) — kept as NaN.",
-            data_path, n_missing, len(Y), 100.0 * n_missing / len(Y),
+            data_path, n_missing, Y.size, 100.0 * n_missing / Y.size,
         )
 
     X_ref: np.ndarray | None = None
     if ref_col:
         if ref_col in rows[0]:
-            X_ref = np.array([int(r[ref_col]) for r in rows])
+            labels = []
+            for n, r in enumerate(rows):
+                try:
+                    labels.append(int(r[ref_col]))
+                except (TypeError, ValueError):
+                    raise CSVLoadError(
+                        f"non-integer --ref label {ref_col} at row {n + 2} (CSV line {n + 2}) "
+                        f"of {data_path}: {r[ref_col]!r}"
+                    ) from None
+            X_ref = np.array(labels)
         else:
             print(
                 f"WARNING: --ref column {ref_col!r} not found in data; ignored.",
@@ -263,13 +287,18 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     N   = args.N if args.N is not None else mdl.N_default
     X, Y = simulate(mdl, N=N, seed=args.seed)
 
+    # One 'Y' column when scalar, 'Y0'…'Y{d-1}' when multivariate, as the GUI's
+    # "Save data". Rows are built before --out is opened, so a failure cannot
+    # leave a truncated file.
+    y_cols = ["Y"] if Y.ndim == 1 else [f"Y{j}" for j in range(Y.shape[1])]
+    rows = [[n + 1, int(X[n]), *np.atleast_1d(Y[n]).astype(float).tolist()] for n in range(N)]
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["n", "X", "Y"])
-        for n in range(N):
-            writer.writerow([n + 1, int(X[n]), float(Y[n])])
+        writer.writerow(["n", "X", *y_cols])
+        writer.writerows(rows)
 
     print(f"Simulated {N} samples  →  {out}")
     print(f"  Model   : {mdl.name}  ({_model_tag(mdl)})")
@@ -339,6 +368,7 @@ def cmd_estimate(args: argparse.Namespace) -> int:
     except CSVLoadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)   # before the fit, not after
 
     # Build estimator config from CLI overrides
     cfg: dict = {}
@@ -439,6 +469,7 @@ def cmd_estimate_image(args: argparse.Namespace) -> int:
     else:
         img = load_grayscale(args.image)
     H, W = img.shape[:2]
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)   # before the fit, not after
 
     cfg: dict = {}
     if args.max_iter is not None:

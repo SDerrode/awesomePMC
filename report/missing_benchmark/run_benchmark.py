@@ -413,6 +413,16 @@ def read_runs(path: Path) -> list[dict]:
     return out
 
 
+def _run_task_safe(task: Task) -> list[dict] | None:
+    """:func:`run_task`, or ``None`` with a warning when it fails: one bad
+    replicate must not abort the whole benchmark."""
+    try:
+        return run_task(task)
+    except Exception:
+        logger.warning("task failed, skipped: %s", task, exc_info=True)
+        return None
+
+
 def summarise_runs(rows: Iterable[dict]) -> list[dict]:
     """Mean and sd (ddof = 1) over the reps, per model / pattern / rate / method."""
     groups: dict[tuple, list[dict]] = {}
@@ -514,17 +524,23 @@ def main(argv=None) -> int:
     logger.info("%d models × %d patterns × %d rates × %d reps = %d tasks, N = %d, %d job(s)",
                 len(args.models), len(args.patterns), len(rates), reps, len(tasks), n_obs, jobs)
 
-    runs_path = out / "runs.csv"
+    # Written aside and moved into place at the end: a crash leaves the previous
+    # runs.csv (consistent with summary.csv) untouched.
+    runs_path, tmp_path = out / "runs.csv", out / "runs.csv.tmp"
     rows: list[dict] = []
+    n_failed = 0
     t0 = time.perf_counter()
     executor = ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else None
     try:
-        source = (executor.map(run_task, tasks, chunksize=2) if executor is not None
-                  else map(run_task, tasks))
-        with open(runs_path, "w", newline="") as fh:
+        source = (executor.map(_run_task_safe, tasks, chunksize=2) if executor is not None
+                  else map(_run_task_safe, tasks))
+        with open(tmp_path, "w", newline="") as fh:
             writer = csv.writer(fh)
             writer.writerow(COLUMNS)
             for task_rows in _progress(source, total=len(tasks), desc="  missing benchmark"):
+                if task_rows is None:
+                    n_failed += 1
+                    continue
                 for r in task_rows:
                     writer.writerow([_fmt(r[c]) for c in COLUMNS])
                 rows.extend(task_rows)
@@ -532,13 +548,17 @@ def main(argv=None) -> int:
     finally:
         if executor is not None:
             executor.shutdown(wait=True)
+    os.replace(tmp_path, runs_path)
     wall = time.perf_counter() - t0
+    if n_failed:
+        logger.warning("%d of %d tasks failed and were skipped (see the warnings above)",
+                       n_failed, len(tasks))
 
     write_summary(summarise_runs(rows), out / "summary.csv")
     info = {
         "models": args.models, "patterns": args.patterns, "rates": list(rates), "reps": reps,
         "n_obs": n_obs, "draws": args.draws, "quantiles": list(QUANTILES), "seed": args.seed,
-        "jobs": jobs, "quick": bool(args.quick), "n_tasks": len(tasks),
+        "jobs": jobs, "quick": bool(args.quick), "n_tasks": len(tasks), "n_failed": n_failed,
         "wall_time_s": round(wall, 1),
         "cpu_time_s": round(sum(r["time_total_s"] for r in rows), 1),
         "commit": _git_commit(),

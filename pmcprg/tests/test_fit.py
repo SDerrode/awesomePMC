@@ -169,6 +169,20 @@ def test_bivariate_fit_recovers_tau_and_scores():
     assert np.isfinite(res.log_likelihood)
 
 
+def test_bivariate_gof_test_p_value_floor_and_seed_untouched():
+    """audit 2026-12 #9: p = mean(stats >= S_n) could be 0, and the
+    bootstrap reseeded the user's law."""
+    rng = np.random.default_rng(3)
+    # Bimodal right margin fitted as a normal: S_n beyond every replicate.
+    data = np.column_stack([rng.normal(size=200),
+                            np.r_[rng.normal(-4, 0.3, 100), rng.normal(4, 0.3, 100)]])
+    res = BivariateLaw.fit(data, CopulaGaussian, ss.norm, ss.norm)
+    seed_before = res.bivariate.seed
+    g = res.gof_test(B=10, seed=0)
+    assert g.p_value == 1.0 / (g.n_valid_bootstrap + 1)
+    assert res.bivariate.seed == seed_before
+
+
 def test_bivariate_fit_input_validation():
     good = np.random.default_rng(0).uniform(size=(20, 2))
     with pytest.raises(ValueError, match=r"shape"):

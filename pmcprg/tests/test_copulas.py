@@ -1,4 +1,4 @@
-"""Tests for the copula layer — instantiation, PDF, majorant, exceptions."""
+"""Tests for the copula layer — instantiation, PDF, exceptions."""
 import logging
 import math
 
@@ -40,12 +40,6 @@ UV = [0.5, 0.7]
 @pytest.mark.parametrize('cop', ALL_AVAILABLE)
 def test_pdf_positive(cop):
     assert cop.pdf(UV) > 0.0
-
-
-@pytest.mark.parametrize('cop', ALL_AVAILABLE)
-def test_majorant_geq_pdf(cop):
-    u_left = UV[0]
-    assert cop.majorant(u_left) >= cop.pdf(UV)
 
 
 @pytest.mark.parametrize('cop', ALL_AVAILABLE)

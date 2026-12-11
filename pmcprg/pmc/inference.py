@@ -183,17 +183,25 @@ __all__ = [
 # Missing observations — detection and dispatch (method in pmcprg.pmc.gaps)
 # ---------------------------------------------------------------------------
 
-def _missing_rows(Y) -> np.ndarray | None:
-    """Mask (N,) of the rows of Y with a non-finite value, or ``None`` if none.
+def missing_mask(Y) -> np.ndarray:
+    """Boolean mask (N,) of the missing rows of Y (any non-finite component).
 
-    ``None`` is the complete-data case: callers then run their unchanged code.
+    Defined here and re-exported by :mod:`pmcprg.pmc.gaps` (which imports
+    this module at load time, so not the other way round).
     """
     fin = np.isfinite(np.asarray(Y, dtype=float))
-    if fin.all():
-        return None
     if fin.ndim > 1:
         fin = fin.reshape(fin.shape[0], -1).all(axis=1)
     return ~fin
+
+
+def _missing_rows(Y) -> np.ndarray | None:
+    """:func:`missing_mask`, or ``None`` when Y is complete.
+
+    ``None`` is the complete-data case: callers then run their unchanged code.
+    """
+    miss = missing_mask(Y)
+    return miss if miss.any() else None
 
 
 def _fill_missing(Y, miss: np.ndarray) -> np.ndarray:
@@ -203,8 +211,14 @@ def _fill_missing(Y, miss: np.ndarray) -> np.ndarray:
     return Yf
 
 
-def _grid_needed(model: PMCModel) -> bool:
-    """Transition depends on y_n (copula or pair margins) — see :mod:`pmcprg.pmc.gaps`."""
+def needs_grid(model: PMCModel) -> bool:
+    """True when a missing y must be integrated on the quadrature grid.
+
+    The transition depends on the value of y_n for HMC-DN and PMC (copula) and
+    for PMC-IN with pair margins (A_ij(y_n) ∝ p_ij f_ij(y_n)); HMC-IN, HMC-IN2
+    and PMC-IN with state margins admit the exact shortcut. Re-exported by
+    :mod:`pmcprg.pmc.gaps`.
+    """
     return bool(model.variant.uses_copula or model.margin_structure == "pair")
 
 
@@ -256,6 +270,14 @@ def _resolve_evidence(model: PMCModel, Y, ev):
 # Weight pre-computation
 # ---------------------------------------------------------------------------
 
+def _as_series(model: PMCModel, Y) -> np.ndarray:
+    """Y as an array, a (N, 1) column raveled to (N,) for a scalar (d = 1) model."""
+    Y = np.asarray(Y)
+    if Y.ndim == 2 and Y.shape[1] == 1 and getattr(model, "d", 1) == 1:
+        return Y[:, 0]
+    return Y
+
+
 def precompute_weights(
     model: PMCModel,
     Y: np.ndarray,
@@ -304,6 +326,7 @@ def precompute_weights(
     gives. A complete Y still has a mask (m_n = 0 everywhere) and gets the
     factors. With ``model.missingness is None`` the tensors are unchanged.
     """
+    Y = _as_series(model, Y)
     return _weights(model, Y, _model_evidence(model, Y))
 
 
@@ -327,7 +350,7 @@ def _weights(
 
     miss = _missing_rows(Y)
     if miss is not None:
-        if _grid_needed(model):
+        if needs_grid(model):
             _refuse_weights_with_gaps(model, "precompute_weights")
         Y = _fill_missing(Y, miss)
 
@@ -505,7 +528,7 @@ def _log_transition_weights(
 
     miss = _missing_rows(Y)
     if miss is not None:
-        if _grid_needed(model):
+        if needs_grid(model):
             _refuse_weights_with_gaps(model, "_log_transition_weights")
         Y = _fill_missing(Y, miss)
 
@@ -679,7 +702,7 @@ def forward(
     the conditioning; the factors live in ``W`` and ``f_pdf``
     (:func:`precompute_weights`), which must then come from the same model.
     """
-    return _forward(model, Y, W, f_pdf, gap_nodes=gap_nodes, ev=_FROM_MODEL)
+    return _forward(model, _as_series(model, Y), W, f_pdf, gap_nodes=gap_nodes, ev=_FROM_MODEL)
 
 
 def _forward(model, Y, W, f_pdf, *, gap_nodes=None, ev=_FROM_MODEL):
@@ -689,15 +712,16 @@ def _forward(model, Y, W, f_pdf, *, gap_nodes=None, ev=_FROM_MODEL):
     K = model.K
 
     miss = _missing_rows(Y)
-    if miss is not None and _grid_needed(model):
+    if miss is not None and needs_grid(model):
         if W is not None:
             _refuse_weights_with_gaps(model, "forward")
         from pmcprg.pmc import gaps
         return gaps._grid_forward(model, Y, miss, gap_nodes, ev=ev)
 
     ev = _resolve_evidence(model, Y, ev)
-    if W is None:
-        W, f_pdf = _weights(model, Y, ev)
+    if W is None or f_pdf is None:
+        W_, f_pdf = _weights(model, Y, ev)
+        W = W_ if W is None else W
 
     alpha_hat = np.zeros((N, K))
     log_lik   = 0.0
@@ -793,7 +817,7 @@ def backward(
     Non-ignorable missingness: β̂ carries the factors of the later masks, as
     ``W`` does (:func:`precompute_weights`).
     """
-    return _backward(model, Y, W, gap_nodes=gap_nodes, ev=_FROM_MODEL)
+    return _backward(model, _as_series(model, Y), W, gap_nodes=gap_nodes, ev=_FROM_MODEL)
 
 
 def _backward(model, Y, W, *, gap_nodes=None, ev=_FROM_MODEL):
@@ -802,7 +826,7 @@ def _backward(model, Y, W, *, gap_nodes=None, ev=_FROM_MODEL):
     K = model.K
 
     miss = _missing_rows(Y)
-    if miss is not None and _grid_needed(model):
+    if miss is not None and needs_grid(model):
         if W is not None:
             _refuse_weights_with_gaps(model, "backward")
         from pmcprg.pmc import gaps
@@ -985,6 +1009,7 @@ def sample_posterior(
     and in the augmented chain; given X̃ the missing y are drawn as above
     (y_miss does not depend on m given the states).
     """
+    Y = _as_series(model, Y)
     N = len(Y)
     K = model.K
     if N < 2:
@@ -993,7 +1018,7 @@ def sample_posterior(
         )
 
     miss = _missing_rows(Y)
-    if miss is not None and _grid_needed(model):
+    if miss is not None and needs_grid(model):
         if W is not None or alpha_hat is not None:
             _refuse_weights_with_gaps(model, "sample_posterior")
         from pmcprg.pmc import gaps
@@ -1017,21 +1042,30 @@ def sample_posterior(
 
     # ── Step 2: backward sample ───────────────────────────────────────────
     # P(X_n = i | X_{n+1}, Y_{1:N}) ∝ α̂_n(i) · W[n, i, X_{n+1}].
+    logW = None
     for n in range(N - 2, -1, -1):
         weights = alpha_hat[n] * W[n, :, X[n + 1]]
         s = float(weights.sum())
         if not np.isfinite(s) or s <= 0.0:
-            # Degenerate step (numerical underflow): fall back to the
-            # filtered marginal — still a valid draw from a proper
-            # distribution, just not the exact backward kernel.
-            logger.debug(
-                "sample_posterior: degenerate backward step at n=%d "
-                "(weight sum=%.3e); falling back to α̂_n.", n, s,
-            )
-            weights = alpha_hat[n].astype(float, copy=True)
+            # Degenerate step (the product underflows): the same kernel in
+            # log space, built once when first needed.
+            if logW is None:
+                logW, _ = _log_transition_weights(model, Y)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                lw = np.log(alpha_hat[n]) + logW[n, :, X[n + 1]]
+                weights = np.exp(lw - _lse(lw))
             s = float(weights.sum())
             if not np.isfinite(s) or s <= 0.0:
-                weights = np.full(K, 1.0 / K)
+                logger.debug(
+                    "sample_posterior: degenerate backward step at n=%d even in "
+                    "log space; falling back to α̂_n.", n,
+                )
+                weights = alpha_hat[n].astype(float, copy=True)
+                s = float(weights.sum())
+                if not np.isfinite(s) or s <= 0.0:
+                    weights = np.full(K, 1.0 / K)
+                else:
+                    weights = weights / s
             else:
                 weights = weights / s
         else:
@@ -1099,8 +1133,9 @@ def classify(
                 log p(y_obs, m | model) when ``model.missingness`` is not
                 None, γ being then P(x_n | y_obs, m).
     """
+    Y = _as_series(model, Y)
     miss = _missing_rows(Y)
-    if miss is not None and _grid_needed(model):
+    if miss is not None and needs_grid(model):
         from pmcprg.pmc import gaps
         post = gaps.gap_posterior(model, Y, gap_nodes=gap_nodes, xi=False)
         return mpm(post.gamma), post.gamma, post.log_lik
@@ -1200,8 +1235,10 @@ def error_rate(X_true: np.ndarray, X_hat: np.ndarray) -> float:
     """
     from scipy.optimize import linear_sum_assignment
 
-    X_true = np.asarray(X_true, dtype=int)
-    X_hat  = np.asarray(X_hat,  dtype=int)
+    from pmcprg.missing.metrics import _labels
+
+    X_true = _labels("X_true", X_true)
+    X_hat  = _labels("X_hat", X_hat)
     if X_true.shape != X_hat.shape:
         raise ValueError(
             f"X_true {X_true.shape} and X_hat {X_hat.shape} must have same shape."

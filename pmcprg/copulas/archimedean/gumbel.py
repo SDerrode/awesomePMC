@@ -219,8 +219,6 @@ class CopulaGH(CopulaVirt):
         """GH copula: λ_L = 0, λ_U = 2 − 2^{1/θ}."""
         return 0.0, 2.0 - 2.0 ** (1.0 / self.theta)
 
-    # Numerical majorant (inherited from CopulaVirt)
-
 
 if __name__ == '__main__':
     from pathlib import Path
