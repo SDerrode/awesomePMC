@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — three defects found by the 2026-12 code audit
+
+- **GICE margin selection never kept a family with shape parameters**
+  (Student t, gamma, skewnorm…). The start point of the weighted MLE
+  called `.split` on a list, the error was swallowed, and the shape was
+  dropped, so the fit failed and `norm` always won (`ice.py`,
+  `_data_aware_init_params`).
+- **SurvivalBB1, BB190, BB1270, SurvivalBB190 and SurvivalBB1270 crashed on
+  any gap of 2 rows or more** (`RuntimeError: Failed to converge`): the
+  inverse h-function of the BB1 kernel needs about 110 Brent iterations at
+  the extreme Gauss–Hermite levels of the gap quadrature; the limit is now
+  300 (`bb1.py`).
+- **Model validation** (`PMCModel`, so also untrusted TOML through the
+  markov-ts server): a prior `A` or `p` with a negative or non-finite entry
+  is refused (it loaded when the sums were right, and gave wrong labels and
+  posteriors outside [0, 1]); `[model].K` and `d` must be integers (2.9 was
+  truncated); a margin's `dist` must be a continuous scipy.stats
+  distribution (any scipy.stats function was accepted).
+- Tests: `pmcprg/tests/test_audit_2026_12.py` (9 cases, each failing before
+  the fix). Full suite: 8 548 passed; the bit-identical references hold.
+
 ---
 
 ## [1.7.1] - 2026-12-03

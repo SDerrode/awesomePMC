@@ -636,9 +636,7 @@ def _data_aware_init_params(dist_name: str, y: np.ndarray, w: np.ndarray) -> dic
         dist_cls = getattr(_ss, dist_name)
         fit_args = dist_cls.fit(y)
         # scipy fit() returns shape params... + (loc, scale)
-        names = (list(getattr(dist_cls, "shapes", "") or "").split(",")
-                 if dist_cls.shapes else [])
-        names = [n.strip() for n in names if n.strip()]
+        names = [n.strip() for n in (dist_cls.shapes or "").split(",") if n.strip()]
         names += ["loc", "scale"]
         return {n: float(v) for n, v in zip(names, fit_args)}
     except Exception:

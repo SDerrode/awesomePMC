@@ -190,7 +190,7 @@ def _bb1_inv_h_k(lw, ka, th, de):
             out[i] = kb_hi
         else:
             out[i] = brentq(lambda kb_: _bb1_logh_k(kb_, k_, th, de) - l_,
-                             kb_lo, kb_hi, maxiter=100, xtol=1e-15,
+                             kb_lo, kb_hi, maxiter=300, xtol=1e-15,
                              rtol=8.0 * np.finfo(float).eps)
     kb = out.reshape(shape)
     return np.exp(kb), -np.expm1(kb)

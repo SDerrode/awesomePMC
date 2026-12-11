@@ -210,6 +210,19 @@ MULTIVARIATE_DISTS = frozenset({"multivariate_normal"})
 _MULTIVARIATE_DISTS = MULTIVARIATE_DISTS
 
 
+def _as_int(value, name: str) -> int:
+    """An integer TOML field; ``2.9`` or ``True`` used to be truncated silently."""
+    if isinstance(value, bool) or not float(value).is_integer():
+        raise ValueError(f"{name} must be an integer, got {value!r}.")
+    return int(value)
+
+
+def _check_probabilities(M: np.ndarray, name: str) -> None:
+    """Entries of a prior must be finite and ≥ 0 (a sign typo used to load)."""
+    if not (np.isfinite(M).all() and (M >= 0).all()):
+        raise ValueError(f"{name} entries must be finite and non-negative; got {M.tolist()}.")
+
+
 def _build_margin(dist_name: str, params: dict):
     """Factory: scalar ``_MarginDist`` or ``_VectorMargin`` based on ``dist_name``.
 
@@ -235,6 +248,11 @@ class _MarginDist:
         except AttributeError:
             raise ValueError(
                 f"Unknown scipy.stats distribution: {dist_name!r}. "
+                "Check the 'dist' key in your TOML [[margins]] block."
+            )
+        if not isinstance(dist_cls, _ss.rv_continuous):
+            raise ValueError(
+                f"{dist_name!r} is not a continuous scipy.stats distribution. "
                 "Check the 'dist' key in your TOML [[margins]] block."
             )
         self._frozen = dist_cls(**params)
@@ -542,7 +560,7 @@ class PMCModel:
                 f"Valid values: {[v.value for v in Variant]}"
             )
 
-        self.K = int(m.get("K", 2))
+        self.K = _as_int(m.get("K", 2), "[model].K")
         if self.K < 2:
             raise ValueError(f"K must be >= 2, got {self.K}.")
         self.N_default = int(m.get("N_default", 5000))
@@ -559,7 +577,7 @@ class PMCModel:
         # margins must be ``multivariate_normal``, and copula-using variants
         # (HMC-DN, PMC) are forbidden — copulas operate on scalar CDFs which
         # are undefined for multivariate margins.
-        self.d = int(m.get("d", 1))
+        self.d = _as_int(m.get("d", 1), "[model].d")
         if self.d < 1:
             raise ValueError(f"[model].d must be ≥ 1, got {self.d}.")
         if self.d > 1 and self.variant.uses_copula:
@@ -583,6 +601,7 @@ class PMCModel:
                 raise ValueError(
                     f"[prior].A must be {self.K}×{self.K}, got {A.shape}."
                 )
+            _check_probabilities(A, "[prior].A")
             row_sums = A.sum(axis=1)
             if not np.allclose(row_sums, 1.0, atol=1e-6):
                 raise ValueError(
@@ -608,6 +627,7 @@ class PMCModel:
                 raise ValueError(
                     f"[prior].p must be {self.K}×{self.K}, got {p.shape}."
                 )
+            _check_probabilities(p, "[prior].p")
             if not np.isclose(p.sum(), 1.0, atol=1e-6):
                 raise ValueError(
                     f"[prior].p must sum to 1; got {p.sum():.8f}."
