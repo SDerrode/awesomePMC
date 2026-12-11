@@ -305,6 +305,28 @@ def test_switch_model_long_gap_converges_in_G():
         assert e / 3.0 < p.quad_error < 3.0 * e, (e, p.quad_error)
 
 
+@pytest.mark.parametrize("seed,quiet", [
+    # measured |log-lik error| / quad_error at G = 32 (old quad_error)
+    (0, True),       # 2.1e-3 / 2.4e-2  (6.2e-2: a false alarm)
+    (1, False),      # 4.3e-2 / 9.5e-2  (0.11)
+])
+def test_switch_model_short_runs_are_not_over_reported(seed, quiet):
+    # Known issue of 1.5.0 (Intel Lab clean days: quad_error 0.06–0.64 for
+    # 0.006–0.042 nats): ~350 two-row runs between readings of the switch
+    # model. The local quartic of the backward message, which bends on the
+    # scale of the narrow stay kernel, gave terms of up to −2 260; such blocks
+    # now count their renormalisation, and a local error stays within ±1.
+    m = _switch_model()
+    Y = _switch_path(3000, seed)
+    for a in range(5, 2995, 9):
+        Y[a:a + 2] = np.nan
+    ll = _switch_exact(Y)
+    post = gaps.gap_posterior(m, Y, gap_nodes=32, xi=False)
+    err = abs(post.log_lik - ll)
+    assert err < post.quad_error < 12.0 * err, (err, post.quad_error)
+    assert (post.quad_error < gaps.QUAD_WARN) == quiet, post.quad_error
+
+
 def test_batch_and_filter_agree_on_a_long_gap():
     # The PIT filter takes the same moment-matched transitions: its
     # log-likelihood equals gap_posterior's (measured: to the last bit).

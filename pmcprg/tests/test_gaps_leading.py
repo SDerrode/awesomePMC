@@ -211,6 +211,32 @@ def test_leading_gap_ar1_closed_form(kind, rho):
         assert np.max(np.abs(s_ / sd - 1.0)) < 1e-3
 
 
+def test_long_leading_gap_posterior_is_moment_matched():
+    """A 300-row leading gap: its reverse rows are moment-matched (_lead_tilt)."""
+    # Measured at G = 64 (AR(1) at ρ = 0.999, PMC-state): means 2.4e-11 and
+    # sds 2.7e-3 of the exact conditional sd, log-lik 2.1e-7, π in the gap to
+    # 1e-15. Old (rows not tilted): means 7.7e-2, sds 0.23, the same log-lik.
+    rho, L = 0.999, 300
+    m = _ar1_model("PMC-state", rho)
+    rng = np.random.default_rng(0)
+    Y = np.empty(L + 200)
+    Y[0] = rng.standard_normal()
+    for n in range(1, Y.size):
+        Y[n] = rho * Y[n - 1] + math.sqrt(1.0 - rho * rho) * rng.standard_normal()
+    Yn = Y.copy()
+    Yn[:L] = np.nan
+    r = rho ** (L - np.arange(L))                  # y_n | y_L, the first reading
+    mu, sd = r * Y[L], np.sqrt(1.0 - r * r)
+    ll = float(stats.norm.logpdf(Y[L]) + np.sum(stats.norm.logpdf(
+        Y[L + 1:], rho * Y[L:-1], math.sqrt(1.0 - rho * rho))))
+    post = gaps.gap_posterior(m, Yn, xi=False)
+    mean, s_ = _moments(post)
+    assert abs(post.log_lik - ll) < 1e-6
+    np.testing.assert_allclose(post.alpha_hat[:L], np.broadcast_to([0.5, 0.5], (L, 2)), atol=1e-12)
+    assert np.max(np.abs(mean - mu) / sd) < 1e-6
+    assert np.max(np.abs(s_ / sd - 1.0)) < 1e-2
+
+
 @pytest.mark.parametrize("name", ["repro", "sd"])
 @pytest.mark.parametrize("tau", [0.99, 0.999])
 def test_leading_gap_against_the_regime_ar1(name, tau):
@@ -295,7 +321,10 @@ def test_diagnostic_covers_leading_gaps(caplog):
     # quad_error 0.32 at G = 64, where the posterior means inside the gap are
     # 7.9e-2 exact sds off (the log-likelihood 4.5e-4 nats); 2.5e-6 at
     # G = 256 (errors 8e-6). Old: 3e-5 at both G (the rows of a leading gap
-    # were not checked).
+    # were not checked). Since the reverse rows of a leading gap of 32 rows
+    # or more are moment-matched (_lead_tilt) the means at G = 64 are 8.4e-5
+    # exact sds off, and the diagnostic, which still reports the untilted
+    # reverse masses, over-reports there (a known issue, on the safe side).
     mm, ss, pp = MODELS["repro"]
     rho = math.sin(math.pi * 0.99 / 2.0)
     m = _model(mm, ss, pp, 0.99)
@@ -305,7 +334,7 @@ def test_diagnostic_covers_leading_gaps(caplog):
     with caplog.at_level(logging.WARNING, logger="pmcprg.pmc.gaps"):
         post = gaps.gap_posterior(m, Y, gap_nodes=64, xi=False)
     mean, _ = _moments(post)
-    assert np.max(np.abs(mean - mu[:40]) / sd[:40]) > 2e-2
+    assert np.max(np.abs(mean - mu[:40]) / sd[:40]) < 1e-3
     assert post.quad_error > gaps.QUAD_WARN
     assert any("not converged" in r.message for r in caplog.records)
     caplog.clear()

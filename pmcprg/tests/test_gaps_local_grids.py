@@ -190,6 +190,31 @@ def test_long_gap_and_jumps_at_rho_09999():
     assert abs((mass * post.nodes).sum() - mu[0]) / sd[0] < 1e-5
 
 
+def test_long_gated_run_leaves_when_the_closed_form_does():
+    """A 300-row offset at ρ = 0.999, gated: the run ends near the AR(1) closed form's row.
+
+    Known issue 1.5.0 #1: the kernel-piece rule (``gaps._KERNEL_BROAD``) reached
+    the continued gated runs of the sequential filter (no observed left
+    neighbour), whose forward components broaden step by step.
+    """
+    # Measured: exact exit k = 157; G = 128, 179 (285 with the rule on
+    # continued runs; 179 before the long-run fix 9632497 too); G = 256, 157.
+    # G = 64 never leaves in 300 rows, as before 9632497: gated runs are not
+    # moment-matched.
+    rho, a, L, off = 0.999, 200, 300, 1.4
+    m = _ar1_model("PMC-state", rho)
+    Y = _ar1(600, rho, 3)
+    Y[a + 1:a + 1 + L] = Y[a] + off
+    k = np.arange(1, L + 1)
+    pex = 2.0 * stats.norm.sf(np.abs(Y[a + 1:a + 1 + L] - rho ** k * Y[a]) / np.sqrt(1 - rho ** (2 * k)))
+    k_exact = int(np.argmax(pex >= 1e-3)) + 1
+    F = flag_outliers(m, Y, alpha=1e-3, sequential=True, gap_nodes=128)
+    k_filter = int(np.argmax(~F.flagged[a + 1:a + 1 + L])) + 1
+    assert k_exact == 157
+    assert F.flagged[a + 1:a + k_exact].all()
+    assert k_filter - k_exact <= 40
+
+
 # ---------------------------------------------------------------------------
 # Pair-margin PMC at high τ: brute force
 # ---------------------------------------------------------------------------

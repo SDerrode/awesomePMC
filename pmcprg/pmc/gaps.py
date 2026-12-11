@@ -7,10 +7,11 @@ gap_posterior(model, Y, *, gap_nodes=64) -> GapPosterior
     Filtering/smoothing quantities of a NaN-bearing sequence: log-likelihood of
     the observed data, α̂, β̂, γ, ξ and, for the grid variants, the posterior of
     (x_n, y_n) on the quadrature nodes at every missing position.
-impute(model, Y, *, gap_nodes=64, quantiles=(0.05, 0.5, 0.95), n_samples=0, rng=None)
-    -> Imputation
+impute(model, Y, *, gap_nodes=64, quantiles=(0.05, 0.5, 0.95), n_samples=0, rng=None,
+       check_nodes=False) -> Imputation
     Posterior mean, standard deviation and quantiles of every missing y_n given
-    all the observed data; optionally joint FFBS draws of the missing values.
+    all the observed data; optionally joint FFBS draws of the missing values;
+    ``check_nodes`` checks those laws against more nodes (:class:`NodeCheck`).
 forecast(model, Y, h, *, gap_nodes=64, quantiles=(0.05, 0.5, 0.95), check_nodes=False)
     -> Forecast
     h-step predictive law of (x_{N+k}, y_{N+k}), k = 1..h, given the observed
@@ -445,9 +446,10 @@ with G.
 * **Kernel test pieces.** A run's local grids are also judged on the
   one-step kernels of its Gaussian-sum components (:func:`_gap_proposals`).
   A component broader than G / _KERNEL_BROAD = G / 16 of its kernel scales
-  no longer gives one (runs with an observed left neighbour; leading gaps
-  unchanged): the grid built for that component cannot resolve that kernel
-  anyway, and the test piece at its centre, far from the posterior, chose the
+  no longer gives one (runs with an observed left neighbour; leading gaps,
+  and the gated runs that the sequential filter of :mod:`pmcprg.pmc.outliers`
+  continues, which are not moment-matched, unchanged): the grid built for
+  that component cannot resolve that kernel anyway, and the test piece at its centre, far from the posterior, chose the
   reference grid for the last 524 positions of mote 47's 2000-row gap at G =
   256, a grid that misses the exit kernel. The rule also reaches runs of
   fewer than 32 rows (at G = 64, a piece broader than 4 kernel scales: some
@@ -479,11 +481,14 @@ with G.
   are now right: a 1 000-row trailing gap at ρ = 0.9999 (the forecasts) had
   sds up to 12 % / 32 % off at G = 64 / 128 (0.29 for 0.43 at the last
   row), now 8 % / 1.6 %. Leading gaps are carried by the prior's
-  transitions, which are not tilted: their log-likelihood is exact as
-  before, but the posterior inside a long one is still that of the
-  renormalised rows — a 1 000-row leading gap at ρ = 0.9999, sds up to
-  24–41 % off at G = 64–128 and 9 % at 256, which ``quad_error`` reports
-  (9–17 and 0.45).
+  transitions, whose log-likelihood is exact; the posterior inside a long
+  one (at least _TILT_RUN rows) is the reverse-time forecast from the first
+  reading, and its reverse rows are moment-matched in the same way, to the
+  exact moments of y_n given (x_n, x_{n+1}, y_{n+1}) (:func:`_lead_transition`,
+  ``tilt``). Before, a 1 000-row leading gap at ρ = 0.999 had its posterior
+  means 0.49 sd off and its sds 25 % at G = 64 (5e-6 and 2.2e-3 now); the
+  diagnostic still reports the untilted reverse masses there (2.4 and 17 at
+  ρ = 0.999 and 0.9999), on the safe side.
 * **Cost** (best of 3, one process, G = 64): Intel mote 48, days 1–7 (no run
   of 32 rows), ``gap_posterior`` 2.29 → 2.62 s (+14 %: the local errors of
   the diagnostic), ``predictive_pit`` 4.48 → 4.42 s; mote 47's clean window
@@ -512,10 +517,14 @@ law to that order) and whose posterior weight is above 1e-12 of the step's:
   ·) changes by less than e² across its sd: the central moments of the row
   about the exact mean m against the exact ones (:class:`_KernelMoments`),
   on the quartic of β̂ through the five nodes nearest m — Σ_{k=1..4}
-  h⁽ᵏ⁾(m)(μ̂_k − μ_k) / k!, relative to the row applied to β̂. A
-  moment-matched row adds only its third- and fourth-moment terms;
-* elsewhere (a law the nodes resolve, or a y pinned by the next reading far
-  in the kernel's tail): the row holds the kernel's values at the nodes
+  h⁽ᵏ⁾(m)(μ̂_k − μ_k) / k!, relative to the row applied to β̂, within ±1
+  (above 1 is impossible, β̂ ≥ 0; below −1 the expansion has broken down).
+  A moment-matched row adds only its third- and fourth-moment terms;
+* elsewhere (a law the nodes resolve, a y pinned by the next reading far
+  in the kernel's tail, or, in a run of fewer than _TILT_RUN rows, a β̂
+  that bends on the scale of the law, σ² |h''(m) / h(m)| > _TAYLOR_CURV =
+  1, where the terms beyond the fourth moment matter — the next reading's
+  narrow kernel): the row holds the kernel's values at the nodes
   rescaled by exact mass / raw mass, and that factor minus 1 (within ±1) is
   its error as far as β̂ varies over it, Σ_g p_g |β̂_g − β̄| / β̄. In a
   trailing gap β̂ is constant within each state: 0 (the renormalised blocks
@@ -551,7 +560,10 @@ logged above ``QUAD_WARN`` = 0.05 nats, whatever the number of runs
 among them, contributes 0, and the predictive laws of :func:`forecast` are
 not in it. ``forecast(check_nodes=True)`` checks those: it computes them a
 second time at 2G and compares their means, sds and node-law tails
-(:class:`NodeCheck`, with a WARNING of its own).
+(:class:`NodeCheck`, with a WARNING of its own). ``impute(check_nodes=True)``
+does the same for the posterior laws of the missing values, which
+``quad_error`` does not bound either (inside a long leading gap they can be
+coarse while log p(y_obs) is exact).
 
 Calibration (``report/out/quadfix``, not versioned): 286 passes against exact
 references, G = 32–256 — Gaussian AR(1) at ρ = 0.999, 0.9999, 0.99999 with
@@ -1544,9 +1556,12 @@ def _gap_proposals(model: PMCModel, yL, yR, L, *, fwd0=None, w_in=None, w_out=No
         # model at G = 256, 1.7 nats off where G = 128 is 0.06)
         # (runs with an observed left neighbour only: inside a leading gap the
         # log-likelihood does not depend on the inner grids, and its
-        # posterior is the reverse-time forecast that these pieces resolve)
+        # posterior is the reverse-time forecast that these pieces resolve;
+        # nor in a gated run that ``fwd0`` continues, whose components the
+        # sequential filter broadens step by step without the moment tilt:
+        # known issue 1.5.0 #1)
         c = G / _KERNEL_BROAD
-        left = np.repeat(hasF, L)[:, None]
+        left = np.repeat(np.isfinite(yL), L)[:, None]
         broad = left & np.concatenate([Fs > c * Fk, Bs > c * Bk], axis=1)
         kt = np.where(broad, 0.0, kt)
     kern = (kt, np.concatenate([Fm, Bm], axis=1), np.concatenate([Fk, Bk], axis=1))
@@ -3078,6 +3093,15 @@ _REPORT_GATE = 1e-6
 #: mean); elsewhere the error of a block is its renormalisation.
 _TAYLOR_REACH = 2.0
 _TAYLOR_WIDTH = 2.0
+#: In a run of fewer than _TILT_RUN rows, also where the law's variance times
+#: the relative curvature of the backward message's quartic, σ²·|h''(m) /
+#: h(m)|, exceeds _TAYLOR_CURV: a message that bends on the scale of the law
+#: (the next reading's narrow kernel) leaves the terms beyond the fourth
+#: moment out of the expansion. Without it the Intel Lab clean days reported
+#: 0.06–0.64 nats at G = 64 for 0.006–0.042 to G = 256 (known issue of 1.5.0).
+#: Long runs keep the expansion: their tilted rows match the first two moments
+#: and the renormalisation would report ~0.
+_TAYLOR_CURV = 1.0
 #: A tilted law must lie within this many sds of the ends of the grid (:func:`_unresolved`).
 _TILT_INSIDE = 4.0
 #: Private switch: False keeps the Tauchen–Hussey rows alone (before this version).
@@ -3119,12 +3143,14 @@ class _KernelMoments:
         self._zt = np.linspace(-_MOM_ZMAX, _MOM_ZMAX, n + 1)
         self._tab = {}
 
-    def _table(self, i: int, j: int):
-        key = (i, j)
+    def _table(self, i: int, j: int, reverse: bool = False):
+        key = (i, j, True) if reverse else (i, j)
         if key in self._tab:
             return self._tab[key]
         model = self.model
-        unk = _margin_law(model, j, i)
+        # reverse: y_n given (x_n, x_{n+1}, y_{n+1}) = (i, j, y), the law
+        # f_ij with the transposed copula (:func:`_cond_ppf`)
+        unk = _margin_law(model, i, j) if reverse else _margin_law(model, j, i)
         zt, zk, wk = self._zt, self._zk, self._wk
         with np.errstate(all="ignore"):
             t = _sp_ndtr(zk)
@@ -3132,7 +3158,8 @@ class _KernelMoments:
                 u = np.clip(_sp_ndtr(zt), EPS, ONE_MINUS_EPS)
                 w = np.ascontiguousarray(np.broadcast_to(t[None, :], (zt.size, zk.size)).ravel())
                 uu = np.ascontiguousarray(np.broadcast_to(u[:, None], (zt.size, zk.size)).ravel())
-                v = np.asarray(model.copula(i, j).inv_h_array(w, uu), dtype=float)
+                cop = model.copula(i, j).transposed() if reverse else model.copula(i, j)
+                v = np.asarray(cop.inv_h_array(w, uu), dtype=float)
                 q = np.asarray(unk.ppf(v.reshape(zt.size, zk.size)), dtype=float)
             else:
                 q = np.broadcast_to(np.asarray(unk.ppf(t), dtype=float), (zt.size, zk.size))
@@ -3147,10 +3174,11 @@ class _KernelMoments:
         self._tab[key] = tab
         return tab
 
-    def at(self, i_idx, j_idx, F) -> np.ndarray:
+    def at(self, i_idx, j_idx, F, reverse: bool = False) -> np.ndarray:
         """(n, 4): mean, variance, third and fourth central moments of the
         laws (i_idx[k] → j_idx[k]) from sources of clipped CDF F[k] = F_ij(y)
-        (NaN where not available)."""
+        (NaN where not available). ``reverse``: the laws of y_n given
+        (x_n, x_{n+1}, y_{n+1}) = (i, j, y), F[k] = F_ji(y)."""
         i_idx = np.asarray(i_idx, dtype=int)
         j_idx = np.asarray(j_idx, dtype=int)
         F = np.asarray(F, dtype=float)
@@ -3159,7 +3187,7 @@ class _KernelMoments:
             z = _norm_quantile(np.clip(F, EPS, ONE_MINUS_EPS))
         for i, j in set(zip(i_idx.tolist(), j_idx.tolist())):
             sel = np.nonzero((i_idx == i) & (j_idx == j))[0]
-            tab = self._table(i, j)
+            tab = self._table(i, j, reverse)
             if tab is None:
                 continue
             sp, lo, hi = tab
@@ -3574,7 +3602,8 @@ def _lead_matrix(model: PMCModel) -> np.ndarray:
     return np.divide(p, r, out=np.zeros_like(p), where=r > 0.0)
 
 
-def _lead_transition(model: PMCModel, A: QuadratureGrid, B: QuadratureGrid, *, log: bool):
+def _lead_transition(model: PMCModel, A: QuadratureGrid, B: QuadratureGrid, *, log: bool,
+                     tilt: bool = False):
     """Transition missing n → missing n+1 inside a leading gap (module docstring).
 
     Before the first observed row the forward message is the prior, w_n(i)
@@ -3594,6 +3623,20 @@ def _lead_transition(model: PMCModel, A: QuadratureGrid, B: QuadratureGrid, *, l
     trailing gap), and the posterior inside the gap is the reverse-time
     forecast from the first observed row, which the grids built from the
     backward pieces resolve.
+
+    That forecast runs through the reverse rows: for a destination (j, g')
+    the entries (i, g) → (j, g') weighted by the prior, of shape ψ_i(g) q(j,
+    y_g' | i, y_g) in g (block i) and exact block masses. ``tilt`` (the
+    steps of a leading gap of at least _TILT_RUN rows, :class:`_Chain`):
+    where those shapes are sticky — the reverse law narrower than the nodes
+    of grid n, the raw reverse mass off by more than _TILT_GATE — they are
+    moment-matched to the exact mean and variance of y_n given (x_n,
+    x_{n+1}, y_{n+1}) = (i, j, y_g') (:func:`_moment_tilt`, the reverse
+    tables of :class:`_KernelMoments`), as the forward rows of a long run
+    are (module docstring, "Moment-matched rows"), and the entries are
+    rebuilt from them: log T = shape − log ψ_i(g) + log τ_ij(g'). The
+    columns still carry the prior exactly (log C = 0); ``dev`` and ``lc``
+    are those of the untilted transition.
 
     Returns ``(T, dev, lc)``: T (K·G_A, K·G_B), log T if ``log``; ``dev``
     (log raw, log exact) (K, K, G_B) of the reverse masses Σ_g ψ_i(g) q(j,
@@ -3621,9 +3664,45 @@ def _lead_transition(model: PMCModel, A: QuadratureGrid, B: QuadratureGrid, *, l
         lc = lt - lraw - lom[None, None, :]
         lc = np.where(np.isfinite(lc), lc, -np.inf)       # unreachable node or empty block: 0
         LQ = LK + lom[None, None, None, :] + lc[:, None, :, :]
-        LQ = np.where(np.isnan(LQ), -np.inf, LQ).reshape(K * GA, K * GB)
+        LQ = np.where(np.isnan(LQ), -np.inf, LQ)
+        if tilt and _TILT and model.variant.uses_copula:
+            _lead_tilt(model, A, B, LQ, lpsi, LK, lraw + lom[None, None, :], lexact, lt, FB)
+        LQ = LQ.reshape(K * GA, K * GB)
         T = LQ if log else np.exp(LQ)
     return T, (lraw + lom[None, None, :], lexact), lc
+
+
+def _lead_tilt(model, A, B, LQ, lpsi, LK, lraw, lexact, lt, FB):
+    """Moment-match the sticky reverse rows of a leading-gap transition, in
+    place in LQ (K, G_A, K, G_B) (:func:`_lead_transition`, ``tilt``)."""
+    GA = A.G
+    with np.errstate(all="ignore"):
+        rel = np.abs(np.expm1(lraw - lexact))                              # (K, K, G_B)
+        gated = np.isfinite(lexact) & np.isfinite(lt) & ~(rel <= _TILT_GATE)
+    if not gated.any():
+        return
+    i, j, g = np.nonzero(gated)
+    # the reverse shapes over g of grid n, blocks (i, j, g')
+    LB = lpsi[i] + LK[i, :, j, g]                                          # (n, G_A)
+    with np.errstate(all="ignore"):
+        ls = _inf._lse(LB, axis=1)
+        fin = np.isfinite(ls)
+        lsh = np.where(fin[:, None], LB - np.where(fin, ls, 0.0)[:, None], -np.inf)
+        mm = _kernel_moments(model).at(i, j, FB[g, j, i], reverse=True)
+        m, sd = mm[:, 0], np.sqrt(mm[:, 1])
+    yd = np.broadcast_to(A.nodes, (i.size, GA))
+    ok = fin & np.isfinite(m) & np.isfinite(sd) & (sd > 0.0)
+    ok[ok] = _unresolved(yd[ok], m[ok], sd[ok])
+    ok[ok] = _moments_off(lsh[ok], yd[ok], m[ok], sd[ok])
+    if not ok.any():
+        return
+    tl, fl = _moment_tilt(lsh[ok], yd[ok], m[ok], sd[ok])
+    done = np.nonzero(ok)[0][fl > 0]
+    tl = tl[fl > 0]
+    with np.errstate(all="ignore"):
+        tl = tl - _inf._lse(tl, axis=1)[:, None]
+        new = tl - lpsi[i[done]] + lt[i[done], j[done], g[done]][:, None]
+    LQ[i[done], :, j[done], g[done]] = np.where(np.isfinite(new), new, -np.inf)
 
 
 # ---------------------------------------------------------------------------
@@ -3815,6 +3894,8 @@ class _Chain:
         # accurate, and results stay bit for bit those of the reference grid)
         self.lead_exact = (_prior_known(model, ev)
                            and any(self.grids[n].local for n in range(min(self.lead, N))))
+        # its reverse rows moment-matched in a long one (:func:`_lead_transition`)
+        self.lead_tilt = self.lead_exact and self.lead >= _TILT_RUN
         self.quad_error = None
         # transitions built when first needed: n → (kind, A, B, margins),
         # kind "q" (between local grids) or "lead" (a leading gap);
@@ -3908,7 +3989,8 @@ class _Chain:
                 a, b = self.grids[int(n)], self.grids[int(n) + 1]
                 if a is grid and b is grid:
                     if shared is None:
-                        shared = _lead_transition(model, grid, grid, log=log)
+                        shared = _lead_transition(model, grid, grid, log=log,
+                                                  tilt=self.lead_tilt)
                     T_, dev, lc = shared
                     Qn[int(n)], self.lead_dev[int(n) + 1], self.lead_c[int(n)] = T_, dev, lc
                 else:
@@ -4128,7 +4210,7 @@ class _Chain:
             T, dev = self._between(A, B, self._mg if mg is None else mg,
                                    cls=int(kind[1:]) if len(kind) > 1 else -1)
         else:
-            T, dev, lc = _lead_transition(self.model, A, B, log=self.log)
+            T, dev, lc = _lead_transition(self.model, A, B, log=self.log, tilt=self.lead_tilt)
             self.lead_c[n] = lc
         self._built.add(n)
         if self._fac is not None:
@@ -4204,6 +4286,16 @@ class _Chain:
 
     def size(self, n: int) -> int:
         return self.K * self.G if self.miss[n] else self.K
+
+    def short_run(self, n: int) -> bool:
+        """Whether missing position n is in a run of fewer than _TILT_RUN rows
+        (no step of it is tilted). Cached per chain."""
+        short = getattr(self, "_short", None)
+        if short is None:
+            short = self._short = np.zeros(self.N, dtype=bool)
+            for a, b in zip(*_runs(self.miss)):
+                short[a:b + 1] = b - a + 1 < _TILT_RUN
+        return bool(short[n])
 
     def source_cdf(self, n: int):
         """F_ij(y) (clipped) at the source of the transition into n: (K, K) at
@@ -4583,11 +4675,13 @@ def _local_derivs(y: np.ndarray, b: np.ndarray, m: np.ndarray):
     return h, sc
 
 
-def _local_core(p: np.ndarray, b: np.ndarray, yd: np.ndarray, mom: np.ndarray):
+def _local_core(p: np.ndarray, b: np.ndarray, yd: np.ndarray, mom: np.ndarray,
+                short: np.ndarray):
     """Relative local errors of blocks, row by row (module docstring,
     "Convergence diagnostic"): p (n, G) the rows (normalised to their mass),
     b (n, G) the backward message of their destination state, yd (n, G) the
-    destination nodes, mom (n, 4) the exact mean and central moments.
+    destination nodes, mom (n, 4) the exact mean and central moments, short
+    (n,) whether the row is in a run of fewer than _TILT_RUN rows.
 
     The row against the exact one-step law, both applied to the local
     quartic h of b at the law's mean m: Σ_{k=1..4} h⁽ᵏ⁾(m) (μ̂_k − μ_k) / k!,
@@ -4595,7 +4689,9 @@ def _local_core(p: np.ndarray, b: np.ndarray, yd: np.ndarray, mom: np.ndarray):
     of the law (μ_1 = 0). Returns (e, far, var): ``far`` where no expansion
     at m holds — b changes by more than e^_TAYLOR_REACH across one sd (a y
     pinned by the next observed row far in the kernel's tail), or the law is
-    wider than _TAYLOR_WIDTH node spacings (the nodes resolve it) —, and
+    wider than _TAYLOR_WIDTH node spacings (the nodes resolve it), or, in a
+    short run, b bends on the scale of the law (σ² |h''(m) / h(m)| >
+    _TAYLOR_CURV) —, and
     ``var`` the variation of b over the row, Σ p |b − b̄| / b̄ ≤ 1.
     """
     G = yd.shape[1]
@@ -4621,6 +4717,10 @@ def _local_core(p: np.ndarray, b: np.ndarray, yd: np.ndarray, mom: np.ndarray):
         # error is that of its mass (a quartic through the nodes around the
         # mean of a switch kernel says nothing over its ±4 °C)
         far |= ~(sd <= _TAYLOR_WIDTH * gap)
+        # in a short run, a message that bends on the scale of the law (the
+        # next reading's narrow kernel): the quartic's truncation does not
+        # hold (a zero h(m) too)
+        far |= short & ~(mom[:, 1] * np.abs(h[:, 2] / h[:, 0]) <= _TAYLOR_CURV)
         var = (p * np.abs(b - pb[:, None])).sum(axis=1) / pb
     return (np.where(np.isfinite(e), e, np.nan), far,
             np.where(np.isfinite(var), np.minimum(var, 1.0), 1.0))
@@ -4671,7 +4771,7 @@ def _block_parts(chain: _Chain, steps: list) -> list:
     Returns a list of floats (None: no weight).
     """
     K, G = chain.K, chain.G
-    sel, Ps, Bs, Ys, Fs, Is, Js = [], [], [], [], [], [], []
+    sel, Ps, Bs, Ys, Fs, Is, Js, Ss = [], [], [], [], [], [], [], []
     for n, raw, tgt, J, T, beta in steps:
         pick = _block_select(chain, raw, tgt, J)
         sel.append(pick)
@@ -4692,15 +4792,22 @@ def _block_parts(chain: _Chain, steps: list) -> list:
         Fs.append(np.full(u.size, 0.5) if F is None else (F[i, j] if s_ is None else F[s_, i, j]))
         Is.append(i)
         Js.append(j)
+        Ss.append(np.full(u.size, chain.short_run(n)))
     if Ps:
         mom = chain.moments().at(np.concatenate(Is), np.concatenate(Js), np.concatenate(Fs))
         e_all, far_all, var_all = _local_core(np.concatenate(Ps), np.concatenate(Bs),
-                                              np.concatenate(Ys), mom)
+                                              np.concatenate(Ys), mom, np.concatenate(Ss))
         live = [pick for pick in sel if pick is not None and pick[2].size]
         w, capped, ratio = (np.concatenate([pick[q] for pick in live]) for q in (0, 4, 5))
         with np.errstate(all="ignore"):
             renorm = np.clip(1.0 / ratio - 1.0, -1.0, 1.0) * var_all
-            e = np.where(far_all, np.where(np.isfinite(renorm), renorm, 1.0), e_all)
+            # the local error within ±1, as the renormalisation's (_REL_CAP):
+            # above 1 it is impossible (the exact law applied to β̂ is ≥ 0);
+            # below −1 (an exact value many times the row's, a narrow law
+            # between far nodes: −2 260 on Intel mote 22) the first-order
+            # expansion has broken down, and the block counts its weight
+            e = np.where(far_all, np.where(np.isfinite(renorm), renorm, 1.0),
+                         np.clip(e_all, -1.0, 1.0))
             e = w * np.where(np.isfinite(e), e, capped)
     out, k = [], 0
     for pick in sel:
@@ -4814,7 +4921,9 @@ def _quadrature_report(chain: _Chain, alphas, betas=None, *, per_run: bool = Fal
                 flush()
                 rows = 0
         flush()
-        for n in chain.block_dev:
+        # in the order of the steps: block_dev's insertion order depends on
+        # which transitions the chain kept, and a run's sum on its order
+        for n in sorted(chain.block_dev):
             part = terms.get(n)
             if part is not None:
                 signed[int(run_of[n])] += part
@@ -5006,13 +5115,14 @@ def gap_posterior(
     return _posterior(model, Y, gap_nodes, xi)[0]
 
 
-def _posterior(model, Y, gap_nodes, xi, *, ev=_inf._FROM_MODEL):
+def _posterior(model, Y, gap_nodes, xi, *, ev=_inf._FROM_MODEL, report: bool = True):
     """:func:`gap_posterior` plus the run it came from.
 
     Returns ``(GapPosterior, run)`` with ``run = (W, None, None)`` for the
     exact shortcut (the marginalised weights, missingness factors included)
     and ``(chain, alphas, betas)`` for the grid. ``ev``: evidence factors,
-    by default those of ``model.missingness`` on the mask of Y.
+    by default those of ``model.missingness`` on the mask of Y. ``report``
+    False skips the quadrature diagnostic (:func:`_run_chain`).
     """
     Y = np.asarray(_inf._as_series(model, Y), dtype=float)
     _check_length(Y)
@@ -5029,7 +5139,8 @@ def _posterior(model, Y, gap_nodes, xi, *, ev=_inf._FROM_MODEL):
                              gamma=g, xi=x, method="exact"), (W, None, None))
     _check_grid_supported(model)
     grid = reference_grid(model, gap_nodes)
-    chain, alphas, ll, betas = _run_chain(model, Y, miss, grid, backward=True, ev=ev)
+    chain, alphas, ll, betas = _run_chain(model, Y, miss, grid, backward=True, ev=ev,
+                                          report=report)
     post = _chain_posterior(chain, alphas, betas, want_xi=xi)
     return (GapPosterior(miss=miss, log_lik=float(ll), method="grid", grid=grid,
                          quad_error=chain.quad_error, **post),
@@ -5592,6 +5703,9 @@ class Imputation:
                       shortcut variants; drawn on the quadrature nodes — the
                       discrete law whose moments are ``mean`` and ``sd`` — for
                       the grid variants).
+    node_check      : :class:`NodeCheck` or None — the convergence of these
+                      laws in ``gap_nodes`` (``check_nodes`` of
+                      :func:`impute`); None when not requested.
     """
 
     index: np.ndarray
@@ -5609,6 +5723,7 @@ class Imputation:
     y_samples: np.ndarray | None = None
     grid_nodes: np.ndarray | None = None
     grid_mass: np.ndarray | None = None
+    node_check: "NodeCheck | None" = None
 
 
 def impute(
@@ -5619,6 +5734,7 @@ def impute(
     quantiles=DEFAULT_QUANTILES,
     n_samples: int = 0,
     rng=None,
+    check_nodes: bool | int = False,
 ) -> Imputation:
     """Posterior law of every missing y_n given all the observed data.
 
@@ -5630,6 +5746,27 @@ def impute(
     quantiles : levels in (0, 1) of the reported posterior quantiles.
     n_samples : number S of joint FFBS draws of (x_{1:N}, y_miss) (default 0).
     rng       : seed or :class:`numpy.random.Generator` for the draws.
+    check_nodes : False (default), True, or an integer G_ref > G. Checks that
+                the posterior laws of the missing values are converged in
+                ``gap_nodes``, as ``forecast(check_nodes=...)`` does for the
+                predictive laws: the posterior node masses are computed a
+                second time at G_ref nodes (True: 2G), and
+                ``Imputation.node_check`` compares the means, sds and
+                node-law 2.5 / 97.5 % quantiles of every missing row
+                (:class:`NodeCheck`: the largest change over the rows, in
+                units of the posterior sd at G_ref; tolerances
+                :data:`FORECAST_CHECK_TOL`, :data:`FORECAST_CHECK_TOL_TAIL`).
+                When they are not converged a WARNING is logged
+                ("Imputation not stable in gap_nodes: … Increase
+                gap_nodes."). ``quad_error`` covers log p(y_obs) only:
+                inside a long leading gap the posterior can be coarse while
+                the log-likelihood is exact. The returned imputation is the
+                one at G, the same bit for bit as without the check; the
+                reference pass runs after it, without its own quadrature
+                diagnostic, quantiles, densities or draws. The exact
+                variants are not recomputed (0.0, 0.0, converged). Cost: a
+                second posterior pass at G_ref, whose transitions between
+                local grids take 4 times the memory per step at 2G.
 
     Returns
     -------
@@ -5641,6 +5778,7 @@ def impute(
     n_samples = int(n_samples)
     if n_samples < 0:
         raise ValueError(f"n_samples must be ≥ 0, got {n_samples}.")
+    G_ref = _check_nodes_ref(check_nodes, gap_nodes)
     post, run = _posterior(model, Y, gap_nodes, False)
     idx = post.index
     d = getattr(model, "d", 1)
@@ -5679,10 +5817,15 @@ def impute(
         alphas = list(post.alpha_hat)
         x_s = _ffbs(trans, alphas, False, gen, n_samples, _log_trans(model, Y))
         y_s = _draw_state_margins(model, x_s[:, idx], gen)
-    return Imputation(index=idx, mean=mean, sd=sd, quantiles=qs, quantile_values=qv,
-                      gamma=post.gamma[idx], log_lik=post.log_lik, Y_mean=Y_mean,
-                      method=post.method, nodes=nodes, density=density,
-                      x_samples=x_s, y_samples=y_s, grid_nodes=grid_nodes, grid_mass=grid_mass)
+    imp = Imputation(index=idx, mean=mean, sd=sd, quantiles=qs, quantile_values=qv,
+                     gamma=post.gamma[idx], log_lik=post.log_lik, Y_mean=Y_mean,
+                     method=post.method, nodes=nodes, density=density,
+                     x_samples=x_s, y_samples=y_s, grid_nodes=grid_nodes, grid_mass=grid_mass)
+    if G_ref is not None:
+        # after the imputation, whose chain is released first: a separate pass
+        post = run = chain = alphas = betas = None
+        imp.node_check = _impute_node_check(model, Y, imp, _resolve_nodes(gap_nodes), G_ref)
+    return imp
 
 
 def _draw_state_margins(model: PMCModel, states: np.ndarray, rng) -> np.ndarray:
@@ -5724,9 +5867,12 @@ _CHECK_COLLAPSE = 1e-3
 
 @dataclass(frozen=True)
 class NodeCheck:
-    """Convergence of a forecast's predictive laws in ``gap_nodes``.
+    """Convergence of a forecast's predictive laws (or of an imputation's
+    posterior laws) in ``gap_nodes``.
 
-    The result of :func:`forecast`'s ``check_nodes``: the forecast at
+    The result of :func:`forecast`'s ``check_nodes`` (and of :func:`impute`'s,
+    the missing rows in place of the horizons, the posterior sd in place of
+    the predictive sd): the forecast at
     ``gap_nodes`` = G against a second one at ``gap_nodes_ref`` = G_ref > G
     (2G by default), at every horizon, with the definitions of the
     forecasting study (``report/forecasting/fc_common.py``, ``quad_diff``).
@@ -5999,18 +6145,44 @@ def _node_check(model: PMCModel, Y: np.ndarray, h: int, fc: Forecast, G: int,
     nodes = chain.nodes_at(pos)
     del chain
     mass = joint.sum(axis=1)
-    # the moments of forecast(gap_nodes=G_ref), bit for bit (_grid_laws)
+    return _compare_laws(model, Y, G, G_ref, fc.mean, fc.sd, fc.grid_nodes, fc.grid_mass,
+                         mass, nodes, grids, ("Forecast", "predictive", "forecast"))
+
+
+def _impute_node_check(model: PMCModel, Y: np.ndarray, imp: Imputation, G: int,
+                       G_ref: int) -> NodeCheck:
+    """:class:`NodeCheck` of the imputation ``imp`` at G against G_ref nodes
+    (the posterior node masses of a second pass, :func:`_posterior` without
+    its diagnostic), and its WARNING when not converged."""
+    if imp.method != "grid" or imp.index.size == 0:
+        return NodeCheck(gap_nodes=G, gap_nodes_ref=G_ref, mean_sd=0.0, tails=0.0,
+                         converged=True)
+    post, (chain, _, _) = _posterior(model, Y, G_ref, False, report=False)
+    grids = [chain.grids[int(n)] for n in post.index]
+    del chain
+    return _compare_laws(model, Y, G, G_ref, imp.mean, imp.sd, imp.grid_nodes, imp.grid_mass,
+                         post.node_post.sum(axis=1), post.nodes, grids,
+                         ("Imputation", "posterior", "imputation"))
+
+
+def _compare_laws(model, Y, G, G_ref, mean, sd, gn, gm, mass, nodes, grids, words) -> NodeCheck:
+    """:class:`NodeCheck` of the laws (``mean``, ``sd``, node law ``gn`` /
+    ``gm``) at G against the node masses ``mass`` on ``nodes`` (``grids``) at
+    G_ref, row by row, and its WARNING when not converged; ``words``:
+    (subject, adjective, noun) of the WARNING."""
+    what, adj, noun = words
+    # the moments of the laws at gap_nodes = G_ref, bit for bit (_grid_laws)
     mean_r, sd_r, _ = _grid_summary(mass, nodes, (), None, grids, None)
     scale, of = _check_scale(model, Y, G)
     floor = _CHECK_COLLAPSE * scale
-    sd_min, sd_min_r = float(np.min(fc.sd)), float(np.min(sd_r))
+    sd_min, sd_min_r = float(np.min(sd)), float(np.min(sd_r))
     collapsed = not (sd_min >= floor and sd_min_r >= floor and sd_min_r > 0.0)
     if collapsed:
         d_mean = d_sd = tails = math.inf
     else:
-        d_mean = float(np.max(np.abs(fc.mean - mean_r) / sd_r))
-        d_sd = float(np.max(np.abs(fc.sd - sd_r) / sd_r))
-        qa = _node_law_quantiles(fc.grid_nodes, fc.grid_mass, _CHECK_LEVELS)
+        d_mean = float(np.max(np.abs(mean - mean_r) / sd_r))
+        d_sd = float(np.max(np.abs(sd - sd_r) / sd_r))
+        qa = _node_law_quantiles(gn, gm, _CHECK_LEVELS)
         qb = _node_law_quantiles(nodes, mass, _CHECK_LEVELS)
         tails = float(np.max(np.abs(qa - qb) / sd_r[:, None]))
     mean_sd = float(np.max([d_mean, d_sd]))
@@ -6021,19 +6193,19 @@ def _node_check(model: PMCModel, Y: np.ndarray, h: int, fc: Forecast, G: int,
     # report/erroneous_data/intel_lab/il_common.py).
     if not converged and collapsed:
         logger.warning(
-            "Forecast not stable in gap_nodes: a predictive sd collapses (smallest %.1e at "
+            "%s not stable in gap_nodes: a %s sd collapses (smallest %.1e at "
             "gap_nodes = %d and %.1e at %d, for a floor of %g times %.3g, the sd of %s); the "
-            "node check is inf. The forecast at gap_nodes = %d is returned. Increase gap_nodes.",
-            sd_min, G, sd_min_r, G_ref, _CHECK_COLLAPSE, scale, of, G,
+            "node check is inf. The %s at gap_nodes = %d is returned. Increase gap_nodes.",
+            what, adj, sd_min, G, sd_min_r, G_ref, _CHECK_COLLAPSE, scale, of, noun, G,
         )
     elif not converged:
         logger.warning(
-            "Forecast not stable in gap_nodes: from gap_nodes = %d to %d the predictive means "
+            "%s not stable in gap_nodes: from gap_nodes = %d to %d the %s means "
             "move by up to %.1e, the sds by %.1e and the node-law 2.5 / 97.5 %% quantiles by "
-            "%.1e predictive sd (tolerances %g, %g and %g). The forecast at gap_nodes = %d is "
+            "%.1e %s sd (tolerances %g, %g and %g). The %s at gap_nodes = %d is "
             "returned. Increase gap_nodes.",
-            G, G_ref, d_mean, d_sd, tails, FORECAST_CHECK_TOL, FORECAST_CHECK_TOL,
-            FORECAST_CHECK_TOL_TAIL, G,
+            what, G, G_ref, adj, d_mean, d_sd, tails, adj, FORECAST_CHECK_TOL,
+            FORECAST_CHECK_TOL, FORECAST_CHECK_TOL_TAIL, noun, G,
         )
     return NodeCheck(gap_nodes=G, gap_nodes_ref=G_ref, mean_sd=mean_sd, tails=tails,
                      converged=converged)

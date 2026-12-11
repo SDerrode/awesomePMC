@@ -8,6 +8,16 @@
 > diagnostic (commits f92da76 and 700dcd4). Where a number moved since the
 > previous rerun (pmcprg d14e91d / 5f23fc9, 2026-09-25), the text says so.
 >
+> **After 1.7.2 (2026-12-11, awesomepmc 1.8.0).** The study was not rerun;
+> the numbers below stay those of 5351de0 / 35e897d. Two library changes
+> move some of them (CHANGELOG 1.8.0, measured on the same data):
+> * the gated detection passes at G = 64 differ from G = 256 on
+>   25 / 1 / 0 rows (motes 48 / 22 / 47, α = 1e-3), not 74 / 17 / 7: the
+>   kernel-piece rule no longer reaches the gated runs;
+> * `quad_error` on the clean days at G = 64 is 0.032 / 0.12 / 0.091, not
+>   0.057 / 0.64 / 0.42 (3–6 times the change to G = 256, not 10–17), and
+>   mote 48 no longer warns.
+>
 > * **Library fixes since the first run** (CHANGELOG `[Unreleased]`): local
 >   grids for missing values under strong dependence (P1), the forecast and
 >   impute quantiles (P3), the empty state (P2), leading gaps, a calibrated

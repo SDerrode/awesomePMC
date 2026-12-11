@@ -11,6 +11,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.8.0] - 2026-12-11
+
+The three known issues of 1.5.0 on the gap quadrature. Every bit-identical
+reference holds; `impute` gains a convergence check.
+
+### Fixed — gated detection at G = 64, and `quad_error` on short runs (known issues of 1.5.0)
+
+- **Gated detection.** The kernel-piece rule (`_KERNEL_BROAD`) also reached
+  the gated runs that `flag_outliers(sequential=True)` continues row by row;
+  their components broaden at each step, so a gated episode ended a few rows
+  off. Those runs keep their kernel pieces again. Intel Lab, motes
+  48 / 22 / 47, flags at G = 64 that differ from G = 256: 74 / 17 / 7 →
+  25 / 1 / 0 rows (26 / 1 / 0 before the 1.5.0 long-run fix). Batch passes
+  (`gap_posterior`, `predictive_pit`, `forecast`, `impute`) are unchanged
+  bit for bit. Still open: gated runs are not moment-matched (use a larger
+  `gap_nodes` for long gated episodes).
+- **`quad_error` on short runs.** In runs of 1–3 rows the local quartic of
+  the backward message gave terms up to 0.5 and down to −2 260, so a few
+  runs made most of the total. Local errors now stay within ±1, and blocks
+  in runs under 32 rows whose message bends on the law's scale count their
+  renormalisation; a run's terms are summed in step order (the last bit no
+  longer depends on the transition budget). Intel clean days at G = 64:
+  0.057 / 0.64 / 0.42 → 0.032 / 0.12 / 0.091 nats for true errors of
+  0.0055 / 0.042 / 0.025. Log-likelihoods and posteriors are unchanged.
+
+### Added — `impute(check_nodes=...)` (known issue of 1.5.0)
+
+- **What.** `impute(..., check_nodes=True)` (or an integer G_ref > G)
+  computes the posterior node masses of the missing values a second time at
+  2G (G_ref) nodes, and `Imputation.node_check` (None without the check) is
+  the `NodeCheck` of `forecast(check_nodes=...)`, row by row over the
+  missing rows: the largest change of the posterior mean and sd, and of the
+  node-law 2.5 / 97.5 % quantiles, in units of the posterior sd at G_ref;
+  converged within `FORECAST_CHECK_TOL` (0.01) and
+  `FORECAST_CHECK_TOL_TAIL` (0.05). Not converged: a WARNING "Imputation
+  not stable in gap_nodes: … Increase gap_nodes." (not parsed as the
+  quad_error one by the studies). `quad_error` covers log p(y_obs) only;
+  this covers the laws `impute` returns.
+- **Unchanged.** The returned imputation is the one at G, the same bit for
+  bit with the check on or off (the check's pass runs after it, without its
+  own diagnostic, quantiles, densities or draws). The exact variants are not
+  recomputed (0.0, 0.0, converged). `forecast`'s check shares the code and
+  its messages are unchanged. The CLI and the GUI expose neither check.
+- **Measured.** A pair-margin PMC at τ = 0.99 with a 6-row leading gap, a
+  3-row interior and a 2-row trailing run: G = 16 → 32, mean_sd 12, tails 29;
+  G = 64 → 128, 0.044 and 0.026 (flagged on the sds). τ = 0.3 at G = 64:
+  8e-9 and 1.9e-3. Test: `test_impute_node_check.py` (6 tests).
+
+### Fixed — posteriors inside a long leading gap (known issue of 1.5.0)
+
+- **What was wrong.** Inside a leading gap the posterior is the reverse-time
+  forecast from the first reading, carried by the reverse rows of the
+  prior's transitions (`_lead_transition`). Those rows were not
+  moment-matched like the forward rows of a long run (1.5.0, "Moment-matched
+  rows"): narrower than the node spacing, they are sticky, and the law
+  neither diffuses nor reverts. Measured against exact references
+  (Gaussian AR(1) as a PMC; the regime AR(1) of `test_gaps_leading.py`,
+  K = 2; 400 observed rows on each side), worst row of the gap, mean and sd
+  errors in exact sds at G = 64: AR(1) ρ = 0.999, 1 000-row leading gap
+  0.49 and 0.25, where the interior gap of the same length is 3.6e-4 and
+  1.1e-2 and the trailing one 8.9e-3 and 7.3e-3; regime τ = 0.99, 0.54 and
+  0.18. The log-likelihood was exact (to 1e-5 nats).
+- **What changed.** In a leading gap of at least `_TILT_RUN` = 32 rows
+  whose prior is known, the reverse blocks whose raw mass is off by more
+  than 1e-3 and whose law is narrower than the nodes are tilted to the exact
+  mean and variance of y_n given (x_n, x_{n+1}, y_{n+1}) (reverse tables of
+  `_KernelMoments`, the transposed copula), and the entries rebuilt so that
+  the columns still carry the prior exactly: log C = 0 and the
+  log-likelihood are unchanged. Interior and trailing gaps, short leading
+  gaps and the PIT filter are untouched (bit for bit on the 32 interior and
+  trailing cases measured).
+- **Measured**, worst row, mean / sd errors in exact sds, before → after:
+
+  | case (leading gap) | G = 64 | G = 128 |
+  |---|---|---|
+  | AR(1) ρ = 0.999, 300 rows | 7.7e-2 / 0.23 → 2.4e-11 / 2.7e-3 | 1.4e-4 / 2.0e-4 → 1.4e-4 / 2.6e-4 |
+  | AR(1) ρ = 0.999, 1 000 rows | 0.49 / 0.25 → 5.4e-6 / 2.3e-3 | 3.6e-4 / 1.0e-3 → 4.3e-5 / 7.3e-4 |
+  | AR(1) ρ = 0.9999, 1 000 rows | 6.3e-2 / 0.39 → 1.6e-13 / 1.6e-2 | 6.4e-2 / 0.31 → 2.1e-13 / 2.3e-3 |
+  | regime τ = 0.99, 300 rows | 0.88 / 0.13 → 1.2e-2 / 0.12 | 3.8e-2 / 7.5e-2 → 8.6e-4 / 9.6e-3 |
+  | regime τ = 0.99, 1 000 rows | 0.54 / 0.18 → 1.6e-2 / 8.1e-2 | 0.46 / 0.19 → 8.7e-4 / 3.0e-2 |
+  | regime τ = 0.997, 300 rows | 4.7e-2 / 3.5e-2 → 5.9e-5 / 1.9e-2 | 5.2e-2 / 1.0e-2 → 2.2e-5 / 6.3e-4 |
+  | regime τ = 0.997, 1 000 rows | 3.9e-2 / 1.7e-2 → 9.7e-5 / 7.0e-2 | 0.39 / 1.3e-2 → 7.0e-3 / 2.4e-2 |
+
+  The last row's sds get worse: where the reverse law is narrower than the
+  nodes and centred between two of them, the tilt matches the mean alone,
+  as in a trailing gap (the trailing gap of that case: 4.4e-2 at G = 64).
+  At G = 256 nothing is tilted (the rows are resolved) and the results are
+  unchanged bit for bit. Cost: the same at G = 64 for AR(1), up to 3.7× on
+  a 1 000-row regime gap at G = 128 (12 → 44 s). `quad_error` still
+  reports the untilted reverse masses inside the gap (2.4–19 on these
+  cases), on the safe side. Test: `test_gaps_leading.py`,
+  `test_long_leading_gap_posterior_is_moment_matched`.
+- **Changed test.** `test_diagnostic_covers_leading_gaps` asserted that the
+  means inside its 40-row leading gap are off at G = 64 (more than 2e-2
+  exact sds; measured 7.9e-2): they are now 8.4e-5, and the test asserts
+  < 1e-3 (the diagnostic still warns there, as before). No bit-identical
+  reference moved.
+
+---
+
 ## [1.7.2] - 2026-12-11
 
 Fixes from the 2026-12 code audit. No bit-identical reference moved.
@@ -321,16 +421,42 @@ No numerical result changes by default.
   Lab detection windows, the sequential (gated) flags at G = 64 differ from
   those at G = 256 on 74 / 17 / 7 rows (motes 48 / 22 / 47, α = 1e-3), more
   than before the long-run fix (26 / 1 / 0); the detection lead times are
-  unchanged. Suspected: the kernel-piece rule (`_KERNEL_BROAD`), whose cost
-  at G = 64–128 is documented below. Check such runs with a larger
-  `gap_nodes`.
-- **`quad_error` over-reports on some clean series.** On the Intel Lab clean
-  days it reports 0.06–0.64 nats where G = 64 → 256 moves the
-  log-likelihood by 0.006–0.042 (a WARNING at G = 64 that a larger G does
-  not need). It errs on the safe side.
+  unchanged. Cause, and fixed after 1.7.2: the kernel-piece rule
+  (`_KERNEL_BROAD`) also reached the gated runs that the sequential filter
+  continues (no observed left neighbour, no moment tilt), whose components
+  broaden step by step, so a gated episode ended rows off (the rows that
+  differ are the ends of gated episodes). Those runs keep their kernel
+  pieces again, as before the long-run fix; batch passes are unchanged bit
+  for bit. Now 25 / 1 / 0 rows at G = 64 (11 / 0 / 5 at G = 128, 5 / 0 / 5
+  before), against G = 256, which moves by 3 / 0 / 0 rows. Still open:
+  gated runs are not moment-matched. A Gaussian AR(1) at ρ = 0.999 with a
+  300-row offset, which the closed form stops gating after 157 rows, stays
+  gated for all 300 at G = 64, as before the long-run fix (179 rows at
+  G = 128, 285 before this fix; 157 at G = 256). Check such runs with a
+  larger `gap_nodes`.
+- **`quad_error` over-reports on some clean series** (reduced on the
+  1.8.0). On the Intel Lab clean days it reported 0.06–0.64
+  nats where G = 64 → 256 moves the log-likelihood by 0.006–0.042. The
+  cause: in short runs (1–3 rows), the local quartic of the backward
+  message, which bends on the scale of the next reading's narrow kernel,
+  gave terms of 0.5 to −2 260 (a handful of runs made 60–75 % of the total;
+  no run at the 4.6-nat floor). Such blocks in runs under 32 rows now count
+  their renormalisation, and every local error stays within ±1. Motes
+  48 / 22 / 47 at G = 64: 0.057 / 0.64 / 0.42 → 0.032 / 0.12 / 0.091 for
+  0.0055 / 0.042 / 0.025 nats (mote 48 no longer warns). On the 286
+  calibration passes the report is 0.83 times the error (median; 0.19–1.37
+  for 10–90 %, 0.20–1.63 before); 59 of the 66 passes off by more than 0.05
+  nats warn (62 before: two at 0.052 now report 0.049, and a regime pass
+  0.14 off reported 0.051, now 0.035). The rest is the sum of |error| over
+  ~3 000 runs whose signed errors cancel. Log-likelihoods and posteriors
+  unchanged.
 - Posteriors inside a long LEADING gap are still coarse (their
   log-likelihood is exact); `impute` has no `check_nodes` yet (double
-  `gap_nodes` by hand).
+  `gap_nodes` by hand). *Addressed in 1.8.0:
+  `impute(check_nodes=...)`, and the reverse rows of a long leading gap are
+  moment-matched. Left: the quad_error of a leading gap still reports the
+  untilted rows (over-reports), and where the tilt matches the mean alone
+  the sds stay a few % off at G = 64, as in trailing gaps.*
 
 ### Added — `forecast(check_nodes=...)`: is the predictive law converged in `gap_nodes`?
 
