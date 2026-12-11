@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.7.2] - 2026-12-11
+
+Fixes from the 2026-12 code audit. No bit-identical reference moved.
+
+### Changed (may affect existing code)
+
+- `PMCModel.save()` with no path raises `ValueError` on a model with no file
+  of its own (built by `from_dict`, by an estimator, or by
+  `with_missingness`); it used to write a file named `memory`, or overwrite
+  the source TOML.
+- `[ice]` / `[sem]` settings are bounded (`gap_nodes` ≤ 4096, `n_starts`
+  ≤ 1000, `max_iter` ≤ 100 000, `missing_draws` ≤ 10 000) and must be
+  positive integers; multistart workers are capped at the CPU count.
+- The MKS statistic includes the left limit of the empirical CDF (in 1-D it
+  equals the Kolmogorov–Smirnov D), so its values can be larger than before.
+- `USES_COPULA`, `MARKOV_PRIOR` and `PER_CLASS_MARGIN` emit a
+  `DeprecationWarning`.
+
 ### Fixed — three defects found by the 2026-12 code audit
 
 - **GICE margin selection never kept a family with shape parameters**
