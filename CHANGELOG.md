@@ -54,6 +54,17 @@ bit-identical reference holds.
 - `report/csda2013_reproduction.tex`: a Bayes-bound argument and three more
   data-side hypotheses on the Table 3(a) gap, which stays open.
 
+### Known issue (found by the 1.9.0 tag CI, present since 1.8.0)
+
+- **The gap quadrature at small G is sensitive to ULP-level changes in
+  scipy's `ndtr`/`ndtri`.** On the Intel-like switch model with a 300-row
+  gap (`test_switch_model_long_gap_converges_in_G`), scipy ≤ 1.12 tips a
+  discrete choice of the quadrature at G = 64: log-likelihood error 0.055
+  nats instead of 0.031, and `quad_error` 0.003 instead of 0.017, so the
+  diagnostic under-reports about 17× instead of 2×. G = 128 agrees on every
+  scipy. The 1.8.0 CI passed this test by chance (test order); 1.9.0 changes
+  nothing in the quadrature. To be fixed in 1.9.1; until then, check a G = 64
+  result against G = 128 (`check_nodes`) when it matters.
 
 ---
 
