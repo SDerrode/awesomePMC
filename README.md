@@ -618,6 +618,7 @@ init        = "model"    # "model" (default) | "kmeans"
 # n_starts = 1           # multistart: best final log-likelihood among n_starts runs
 # multistart_families = "none"   # "none" (default) | "random" | "sweep"
 # return_best_iterate = false    # true: return the highest-log-likelihood iterate, not the last
+# symmetrize_prior = true        # ICE, HMC-* only: false keeps a non-reversible A (K ≥ 3)
 
 # [sem]                  # optional — SEM-specific overrides
 # max_iter = 30          # SEM does not converge; defaults to fewer iterations

@@ -982,6 +982,7 @@ def _m_step(
     margin_selection_rule: str,
     obs: np.ndarray | None = None,
     copula_margins: str = "parametric",
+    symmetrize_prior: bool = True,
 ) -> None:
     """ICE M-step — update ``raw`` in place from posterior weights.
 
@@ -1047,7 +1048,7 @@ def _m_step(
     var = current.variant
 
     # 1. Update prior distribution.
-    _m_step_prior(raw, current, xi)
+    _m_step_prior(raw, current, xi, symmetrize_prior)
 
     # 2. Update margins (optional). The family declared in each block is
     #    preserved (unless GICE selects another), only the params are
@@ -1147,7 +1148,9 @@ def _m_step(
             blk.update(best_blk)
 
 
-def _m_step_prior(raw: dict, current: PMCModel, xi: np.ndarray) -> None:
+def _m_step_prior(
+    raw: dict, current: PMCModel, xi: np.ndarray, symmetrize: bool = True,
+) -> None:
     """Prior part of the M-step: ``p̂[i, j]`` from ξ̄ — updates ``raw["prior"]``.
 
     The raw average of ξ_n is asymmetric by O(1/√N) finite-sample noise;
@@ -1157,12 +1160,18 @@ def _m_step_prior(raw: dict, current: PMCModel, xi: np.ndarray) -> None:
     and prevents the SR-symmetry warning in PMCModel from firing
     at every ICE iteration on PMC variants. Stored as the joint ``p``, or
     converted to the row-stochastic ``A`` for the HMC variants.
+
+    ``symmetrize=False`` (ICE key ``symmetrize_prior``, HMC variants only)
+    keeps ξ̄ as is: an HMC's A need not be reversible when K ≥ 3 (a K = 2
+    stationary chain always is), and the symmetrisation then biases Â
+    towards the reversible chain.
     """
     var = current.variant
     K   = current.K
     N   = xi.shape[0] + 1
     p_hat = xi.sum(axis=0) / max(N - 1, 1)
-    p_hat = 0.5 * (p_hat + p_hat.T)            # SR-PMC: enforce p[i,j] = p[j,i]
+    if symmetrize:
+        p_hat = 0.5 * (p_hat + p_hat.T)        # SR-PMC: enforce p[i,j] = p[j,i]
     p_hat = np.clip(p_hat, 0.0, None)
     total = p_hat.sum()
     if total > MIN_POSITIVE:
@@ -1818,6 +1827,7 @@ def _m_step_impute(
     margin_selection_rule: str,
     copula_margins: str = "parametric",
     miss: np.ndarray | None = None,
+    symmetrize_prior: bool = True,
 ) -> None:
     """M-step of ICE strategy ``"impute"`` — multiple imputation, updates ``raw`` in place.
 
@@ -1848,7 +1858,7 @@ def _m_step_impute(
     """
     _check_copula_margins(copula_margins)
     D = int(Y_draws.shape[0])
-    _m_step_prior(raw, current, xi)
+    _m_step_prior(raw, current, xi, symmetrize_prior)
     var = current.variant
 
     from pmcprg.pmc import inference as _inf
@@ -2039,6 +2049,11 @@ def _parse_ice_cfg(model: PMCModel, ice_cfg: dict | None) -> dict:
     * ``kmeans_seed``      (int,  default 0)     — RNG seed for the K-means
                                                   initialisation (only used
                                                   when ``init == "kmeans"``).
+    * ``symmetrize_prior`` (bool, default True)  — symmetrise ξ̄ in the
+                                                  prior update (SR-PMC);
+                                                  ``False`` (HMC variants
+                                                  only) for a non-reversible
+                                                  A, see :func:`_m_step_prior`.
     * ``copula_margins``   (str,  default ``"parametric"``) — margins of the
                                                   copula step's pseudo-
                                                   observations, one of
@@ -2151,7 +2166,30 @@ def _parse_ice_cfg(model: PMCModel, ice_cfg: dict | None) -> dict:
     _check_missing_cfg(cfg)
     _check_copula_margins(cfg["copula_margins"])
     _check_missingness_mode(cfg["missingness"])
+    _check_symmetrize_prior(cfg.get(_SYMMETRIZE_PRIOR_KEY, True), model)
     return cfg
+
+
+#: ICE config key: ``False`` drops the (p̂ + p̂ᵀ)/2 of :func:`_m_step_prior`
+#: (HMC variants only; default ``True``, the SR-PMC estimator).
+_SYMMETRIZE_PRIOR_KEY: str = "symmetrize_prior"
+
+
+def _check_symmetrize_prior(value, model: PMCModel) -> bool:
+    """Validate ``symmetrize_prior``: a bool, ``False`` only for HMC variants.
+
+    The PMC variants store the joint p, which the package requires symmetric
+    (SR-PMC: :class:`PMCModel` warns otherwise, and the Lystig–Hughes
+    standard errors refuse it); an HMC stores A, which may be non-reversible.
+    """
+    if not isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"symmetrize_prior must be a bool; got {value!r}.")
+    if not value and not model.variant.has_markov_prior:
+        raise ValueError(
+            "symmetrize_prior = false is for the HMC variants only: the "
+            f"{model.variant.value} joint prior p must stay symmetric (SR-PMC)."
+        )
+    return bool(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2741,6 +2779,7 @@ def _ice_single_run(
                    if miss is not None and strategy == "impute" else None)
     max_iter  = int(cfg["max_iter"])
     tol       = float(cfg["tol"])
+    symmetrize_prior = cfg.get(_SYMMETRIZE_PRIOR_KEY, True)
     candidates = list(cfg["candidates"])
     fit_margins = bool(cfg["fit_margins"])
     # Patience: stop early if LL regresses on this many consecutive iterations.
@@ -2894,6 +2933,7 @@ def _ice_single_run(
                 margin_selection_rule=margin_selection_rule,
                 copula_margins=copula_margins,
                 miss=miss,
+                symmetrize_prior=symmetrize_prior,
             )
         else:
             _m_step(
@@ -2904,6 +2944,7 @@ def _ice_single_run(
                 margin_selection_rule=margin_selection_rule,
                 obs=None if miss is None else ~miss,
                 copula_margins=copula_margins,
+                symmetrize_prior=symmetrize_prior,
             )
         if estimate_mech:
             # γ given (y_obs, m) — exact for both strategies ("impute" too:

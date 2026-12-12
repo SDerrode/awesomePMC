@@ -364,6 +364,25 @@ same error rates. The gap is therefore not a coding error in the model as
 the paper states it; the 2013 computation of Table~3(a) presumably differed
 in a way the paper does not describe. It remains open.
 
+\paragraph{Further checks (2026-12-11).} Our diagonal cells are MPM
+restorations with the true parameters, hence the Bayes error of the model as
+stated; the paper's diagonal lies $4$--$6$~points \emph{below} it. No
+restoration-side cause (MPM or MAP, numerical precision, error-rate
+definition, label switching) can lower an error below that bound, and ICE
+(initialisation, number of iterations, stopping rule) plays no part in a
+supervised table: only the simulated data of 2013 can differ. Nor is it
+Monte-Carlo noise: the gap is $15$ standard errors of a cell (between-run
+standard deviation about $2$ points, as in the paper, over $30$ and $300$
+replications). Three data-side variants were simulated, the second Gaussian
+parameter read as a variance (diagonal, $10$ replications, exact draw of the
+Appendix~B rejection law on a grid, which reproduces our table): the Gaussian
+CDF inside the copula computed without the $\sqrt2$ of the error function
+($+32.4$ with the printed kernel; $-4.9$ with the kernel renormalised, but
+the product-copula cell unchanged and Clayton at $3.0$ against $6.31\,\%$);
+that CDF reading $s$ as a standard deviation while the density reads it as a
+variance ($+3.5$); the product copula on the two cross pairs $c_{12}, c_{21}$
+($+2.5$, Clayton $10.7$ against $6.31\,\%$). None closes the gap.
+
 % =================================================================
 \section{Experiment~3 --- Unsupervised copula selection by ICE\\
         \emph{(CSDA Tables~6 and~7)}}\label{sec:exp3}

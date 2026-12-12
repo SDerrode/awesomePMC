@@ -1,11 +1,12 @@
 """Process pool for independent resampling replicates (audit FR-14). Private.
 
-Six loops of the package — :func:`pmcprg.diagnostics.parametric_bootstrap`,
+Eight loops of the package — :func:`pmcprg.diagnostics.parametric_bootstrap`,
 :meth:`pmcprg.copulas.FitResult.gof_test` and
-:meth:`~pmcprg.copulas.FitResult.bootstrap_ci`, and the Gaussian-surrogate
+:meth:`~pmcprg.copulas.FitResult.bootstrap_ci`, the Gaussian-surrogate
 branches of :func:`~pmcprg.diagnostics.exchangeability_test`,
 :func:`~pmcprg.diagnostics.radial_symmetry_test` and
-:func:`~pmcprg.diagnostics.rosenblatt_gof_test` — are ``for b in range(B)``
+:func:`~pmcprg.diagnostics.rosenblatt_gof_test`, and the joint refits of
+``BivariateFitResult.gof_test`` and ``bootstrap_ci`` — are ``for b in range(B)``
 over replicates that do not depend on one another. They share one keyword,
 ``n_jobs``, resolved by :func:`resolve_n_jobs`, and one driver,
 :func:`map_replicates`; this module is both.
@@ -106,7 +107,7 @@ def _cpu_count() -> int:
 
 
 def resolve_n_jobs(n_jobs) -> int | None:
-    """Validate the ``n_jobs`` keyword shared by the six resampling loops.
+    """Validate the ``n_jobs`` keyword shared by the resampling loops.
 
     ``None`` stays ``None`` (the caller's historical serial path); ``-1``
     becomes the number of CPUs available to this process; a positive int is

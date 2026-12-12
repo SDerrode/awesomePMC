@@ -11,6 +11,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.0] - 2026-12-12
+
+The lower-priority backlog: an ICE option for non-reversible HMC chains,
+`n_jobs` on the bivariate resampling loops, and two studies (the CSDA 2013
+Table 3(a) gap, a comparison against ImputeGAP). Defaults unchanged; every
+bit-identical reference holds.
+
+### Added
+
+- **`n_jobs` on `BivariateFitResult.gof_test` and `bootstrap_ci`** (the
+  joint margins + copula refits), with the convention of the six FR-14
+  loops: `None` (default) is the historical loop to the bit, `k > 1` runs
+  the replicates in `k` worker processes, `-1` in one per CPU, and the
+  result is bit-identical for every value (seeds and resampling indices
+  drawn in the parent, in replicate order). Worth it only when the serial
+  loop takes several seconds (starting the workers costs about one).
+
+### Added — ICE key `symmetrize_prior` (backlog: "ICE is not monotone")
+
+- **`symmetrize_prior = false`** (ICE, HMC variants only; default `true`,
+  unchanged) drops the (p̂ + p̂ᵀ)/2 of the prior update. A K = 2 stationary
+  chain is always reversible, but for K ≥ 3 an HMC's A need not be, and the
+  symmetrisation biases Â towards the reversible chain: HMC-IN K = 3 with a
+  cyclic A, N = 600, 5 seeds, the unsymmetrised fit ends 3–13 nats higher
+  (3–9 with 20 % gaps) and recovers p − pᵀ (error 0.006 against 0.033).
+  The PMC variants refuse it: their joint p stays symmetric (SR-PMC). SEM
+  keeps the symmetric update.
+- **Not the cause of the non-monotonicity.** With or without it, the HMC-IN
+  log-likelihood regresses by at most 2e-4 nat near the fixed point; the
+  0.1–0.9 nat regressions of PMC fits come from the two-stage margin and
+  copula updates (none with the margins held fixed). Fitting the copulas on
+  the pairs with both ends observed (`available`) is not worse than the
+  all-pairs `impute` strategy on PMC K = 2 with 20 % gaps (τ 0.61 / 0.51
+  against 0.58 / 0.50, true 0.6). Both left as they are.
+### Studies
+
+- `report/imputegap_benchmark/`: pmcprg gap imputation against the classical
+  imputers of ImputeGAP 1.1.3 (simulated Markov series and the `climate`
+  series). PMC wins on Markov-simulated series, ties on short gaps of the
+  real series (with a copula), and loses to the mean on long blocks.
+- `report/csda2013_reproduction.tex`: a Bayes-bound argument and three more
+  data-side hypotheses on the Table 3(a) gap, which stays open.
+
+
+---
+
 ## [1.8.0] - 2026-12-11
 
 The three known issues of 1.5.0 on the gap quadrature. Every bit-identical

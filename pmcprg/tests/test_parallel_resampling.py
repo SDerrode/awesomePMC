@@ -1,4 +1,4 @@
-"""n_jobs on the six resampling loops (audit FR-14) and the pool behind it.
+"""n_jobs on the resampling loops (audit FR-14, then the bivariate ones) and the pool behind it.
 
 What is pinned here:
 
@@ -417,3 +417,91 @@ def test_multistart_is_serial_inside_a_worker(monkeypatch):
     # worker=(None, None): the pool path would fail on it
     ec.run_multistart(single_run, model, cfg, label="ICE", worker=(None, None))
     assert seen == [0, 1, 2]
+
+
+# ---------------------------------------------------------------------------
+# BivariateFitResult.gof_test / bootstrap_ci (margins + copula refit)
+# ---------------------------------------------------------------------------
+
+B_BIV_GOF, B_BIV_CI = 6, 12
+
+
+@pytest.fixture(scope="module")
+def bivariate_fit():
+    import scipy.stats as st
+
+    from pmcprg.copulas import BivariateLaw
+    law = BivariateLaw(CopulaClayton(tau_k=0.4), (st.norm, 0.0, 1.0), (st.expon, 0.0, 1.0))
+    law.set_seed(11)
+    return BivariateLaw.fit(law.sample(n=60), CopulaClayton, st.norm, st.expon)
+
+
+def _historical_biv_gof_stats(r, B, seed):
+    import copy
+
+    from pmcprg.copulas import BivariateLaw
+    from pmcprg.copulas._bivariate_fit import _joint_cvm_statistic
+    rng = np.random.default_rng(seed)
+    stats = np.full(B, np.nan)
+    boot_law = copy.copy(r.bivariate)
+    for b in range(B):
+        boot_law.set_seed(int(rng.integers(0, 2**31 - 1)))
+        sample = boot_law.sample(n=r.n_obs)
+        try:
+            r_b = BivariateLaw.fit(sample, r.copula_fit.copula.__class__,
+                                   r.bivariate.left_margin["dist"],
+                                   r.bivariate.right_margin["dist"],
+                                   copula_method=r.copula_fit.method)
+            stats[b] = _joint_cvm_statistic(sample, r_b.bivariate)
+        except Exception:
+            pass
+    return stats[~np.isnan(stats)]
+
+
+def _historical_biv_ci_tau(r, B, alpha, seed):
+    from pmcprg.copulas import BivariateLaw
+    rng = np.random.default_rng(seed)
+    tau_boots = np.full(B, np.nan)
+    left = np.full((B, len(r.left_params)), np.nan)
+    for b in range(B):
+        idx = rng.integers(0, r.n_obs, size=r.n_obs)
+        r_b = BivariateLaw.fit(r.data[idx], r.copula_fit.copula.__class__,
+                               r.bivariate.left_margin["dist"],
+                               r.bivariate.right_margin["dist"],
+                               copula_method=r.copula_fit.method)
+        tau_boots[b], left[b] = r_b.copula_fit.tau_k, r_b.left_params
+    q = (alpha / 2.0, 1.0 - alpha / 2.0)
+    return (tuple(float(np.quantile(tau_boots, a)) for a in q),
+            [tuple(float(np.quantile(left[:, k], a)) for a in q) for k in range(left.shape[1])])
+
+
+@pytest.mark.parametrize("n_jobs", [None, 1])
+def test_bivariate_gof_test_in_process_is_the_historical_loop(bivariate_fit, n_jobs):
+    g = bivariate_fit.gof_test(B=B_BIV_GOF, seed=4, n_jobs=n_jobs)
+    ref = _historical_biv_gof_stats(bivariate_fit, B_BIV_GOF, 4)
+    assert np.array_equal(g.bootstrap_stats, ref)
+    assert g.p_value == _p(ref, g.statistic) and g.n_valid_bootstrap == ref.size
+
+
+@pytest.mark.parametrize("n_jobs", [None, 1])
+def test_bivariate_bootstrap_ci_in_process_is_the_historical_loop(bivariate_fit, n_jobs):
+    ci = bivariate_fit.bootstrap_ci(B=B_BIV_CI, seed=5, n_jobs=n_jobs)
+    tau_ref, left_ref = _historical_biv_ci_tau(bivariate_fit, B_BIV_CI, 0.05, 5)
+    assert ci.tau_k == tau_ref and ci.left_params == left_ref and ci.n_valid == B_BIV_CI
+
+
+def test_bivariate_resampling_bit_identical_with_a_pool(bivariate_fit):
+    g0 = bivariate_fit.gof_test(B=B_BIV_GOF, seed=4)
+    g2 = bivariate_fit.gof_test(B=B_BIV_GOF, seed=4, n_jobs=2)
+    assert np.array_equal(g2.bootstrap_stats, g0.bootstrap_stats)
+    assert (g2.statistic, g2.p_value) == (g0.statistic, g0.p_value)
+    assert (bivariate_fit.bootstrap_ci(B=B_BIV_CI, seed=5, n_jobs=2)
+            == bivariate_fit.bootstrap_ci(B=B_BIV_CI, seed=5))
+
+
+@pytest.mark.parametrize("bad, exc", [(0, ValueError), (1.5, TypeError)])
+def test_bivariate_resampling_validates_n_jobs(bivariate_fit, bad, exc):
+    for call in (lambda: bivariate_fit.gof_test(B=2, n_jobs=bad),
+                 lambda: bivariate_fit.bootstrap_ci(B=2, n_jobs=bad)):
+        with pytest.raises(exc, match="n_jobs"):
+            call()
