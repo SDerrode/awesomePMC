@@ -3388,7 +3388,14 @@ def _mean_newton(L, X, zero, lam, act):
         done |= new == lm[q]
         lm[q] = np.where(done, lm[q], new)
         live[q[done]] = False
-    lam[rows, 0] = np.where(ok, lm, l0)
+    # an iterate left short of _TILT_TOL gives way to the start where that is
+    # closer to the root: a start on the root (the two-node start, the outer
+    # nodes carrying no weight) is an end of the bracket, Newton's steps from
+    # inside overshoot it and the bisections alone stop short — the block was
+    # tilted or not on the last bits of its inputs (known issue of 1.9.0)
+    gl, _ = g_at(rows, lm)
+    back = ~ok | ((np.abs(gl) >= _TILT_TOL) & (np.abs(g0) < np.abs(gl)))
+    lam[rows, 0] = np.where(back, l0, lm)
     return lam
 
 

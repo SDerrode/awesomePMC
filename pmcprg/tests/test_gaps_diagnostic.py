@@ -383,6 +383,26 @@ def test_moment_tilt_matches_mean_and_variance():
             assert np.count_nonzero(p > 1e-6) == 3
 
 
+def test_mean_tilt_stable_under_ulp_noise():
+    # A mean-only block (least variance 2.74 × 3.91 sd² on the two nodes
+    # around the mean) whose two outer nodes carry e^-48: the two-node start
+    # of _mean_newton is the root to rounding. The bracket's end sat on it,
+    # Newton's steps left the bracket, and 30 bisections stopped 2.7e-9 off,
+    # past _TILT_MOM: the block was tilted or not depending on the last bits
+    # of the mean (14 of these 81 means; the known issue of 1.9.0, a switch
+    # model's G = 64 log-likelihood 0.024 nats apart between scipy 1.12 and
+    # 1.13). Every one is now tilted to the exact mean.
+    sd, m0 = 0.011945831345424394, 16.399691822677397
+    y = (m0 + sd * np.array([-10.2084, -2.74094, 3.90974, 10.0139]))[None, :]
+    LB = np.array([[-50.955, -2.727, -6.719, -49.276]])
+    for k in range(-40, 41):
+        m = np.array([m0 + k * np.spacing(m0)])
+        out, fl = gaps._moment_tilt(LB, y, m, np.array([sd]))
+        p = np.exp(out[0])
+        assert fl[0] == 1, k
+        assert abs((p * y[0]).sum() - m[0]) < 1e-9 * sd, k
+
+
 @pytest.mark.parametrize("cop,tau", [("Gauss", 0.99), ("GH", 0.98), ("Clayton", 0.95), ("Frank", 0.9)])
 def test_kernel_moments_match_direct_integration(cop, tau):
     # Mean, variance, third and fourth central moments of y' | (x = 0, y,

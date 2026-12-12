@@ -11,6 +11,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.1] - 2026-12-12
+
+Fixes the known issue of 1.9.0: the gap quadrature at small G no longer
+depends on the last bits of scipy's normal CDF.
+
+### Fixed — the G = 64 quadrature tipped by scipy ≤ 1.12 (known issue of 1.9.0)
+
+- **A mean-only moment tilt succeeded or failed on the last bits of its
+  inputs.** In a long gap, a block whose law is narrower than the node
+  spacing is tilted to the exact mean (`gaps._mean_newton`), from the
+  two-node law with that mean. When the outer nodes carry no weight
+  (e^-48), that start is the root to rounding and an end of the bracket;
+  Newton's steps from inside overshoot it, and 30 bisections stopped
+  2.7e-9 off, past the 1e-9 acceptance: the block kept its renormalised
+  row. Whether a Newton step happened to land inside depended on ULPs, so
+  scipy 1.12 and 1.13 tilted different blocks of the switch model's
+  300-row gap (one transition of 300, each pass) and their log-likelihoods
+  differed by 0.024 nats. An iterate left short of the tolerance now gives
+  way to the start when that is closer to the root. At G = 64 both scipy
+  give |error| 0.0314 nats and `quad_error` 0.0167 (to 6e-12); G = 128 is
+  unchanged. A block whose iterations converged keeps its tilt bit for
+  bit; every bit-identical reference holds.
+
+---
+
 ## [1.9.0] - 2026-12-12
 
 The lower-priority backlog: an ICE option for non-reversible HMC chains,
@@ -63,7 +88,7 @@ bit-identical reference holds.
   nats instead of 0.031, and `quad_error` 0.003 instead of 0.017, so the
   diagnostic under-reports about 17× instead of 2×. G = 128 agrees on every
   scipy. The 1.8.0 CI passed this test by chance (test order); 1.9.0 changes
-  nothing in the quadrature. To be fixed in 1.9.1; until then, check a G = 64
+  nothing in the quadrature. *Fixed in 1.9.1.* Before it, check a G = 64
   result against G = 128 (`check_nodes`) when it matters.
 
 ---
